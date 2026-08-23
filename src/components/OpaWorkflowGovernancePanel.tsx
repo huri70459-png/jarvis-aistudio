@@ -196,7 +196,7 @@ export const OpaWorkflowGovernancePanel: React.FC<OpaWorkflowGovernancePanelProp
                   <span className="font-bold text-white">{policy.name}</span>
                   <span className={`px-1.5 py-0.5 rounded text-[9px] ${
                     policy.tierRequired === 'TIER_3_CRITICAL_ADMIN' ? 'bg-rose-950 text-rose-300 border border-rose-500/40' :
-                    policy.tierRequired === 'TIER_2_USER_CONFIRM' ? 'bg-amber-950 text-amber-300 border border-amber-500/40' :
+                    policy.tierRequired === 'TIER_2_VOICE_CONFIRM' ? 'bg-amber-950 text-amber-300 border border-amber-500/40' :
                     'bg-emerald-950 text-emerald-300 border border-emerald-500/40'
                   }`}>
                     {policy.tierRequired}

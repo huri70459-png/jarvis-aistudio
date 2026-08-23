@@ -353,8 +353,8 @@ export async function runDagExecution(
             }
 
             // Phase 3.2: Multi-Model Guardian Consensus for Tier 2 and Tier 3
-            if (opaEval.tier === 'TIER_2_USER_CONFIRM' || opaEval.tier === 'TIER_3_CRITICAL_ADMIN') {
-              if (opaEval.tier === 'TIER_2_USER_CONFIRM') {
+            if (opaEval.tier === 'TIER_2_VOICE_CONFIRM' || opaEval.tier === 'TIER_3_CRITICAL_ADMIN') {
+              if (opaEval.tier === 'TIER_2_VOICE_CONFIRM') {
                 playSoundEffect('confirm', true);
               }
               
@@ -377,7 +377,7 @@ export async function runDagExecution(
             if (node.serverId === 'os_actuator' || node.toolId.startsWith('os_')) {
               // Execute natively via OS Actuator
               const shellCmd = resolvedArgs.command || resolvedArgs.query || 'echo "OS Actuator Executed"';
-              resultText = await osActuatorEngine.executeShellCommand(shellCmd);
+              resultText = await osActuatorEngine.executeSyscall(shellCmd);
               output = { status: 'success', rawOutput: resultText };
             } else {
               // Execute via MCP Client Bridge

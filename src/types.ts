@@ -802,7 +802,7 @@ export interface OpaPolicyRule {
   name: string;
   targetActionPattern: string;
   regoPolicySnippet: string;
-  tierRequired: 'TIER_1_AUTO' | 'TIER_2_USER_CONFIRM' | 'TIER_3_CRITICAL_ADMIN';
+  tierRequired: 'TIER_1_SAFE' | 'TIER_2_VOICE_CONFIRM' | 'TIER_3_CRITICAL_ADMIN';
   status: 'ACTIVE' | 'AUDIT_ONLY' | 'DISABLED';
   evaluationsCount: number;
 }

@@ -48,7 +48,7 @@ class OpaGovernanceEngine {
         name: 'Audit Force Push to Main/Production Branches',
         targetActionPattern: 'git_force_push',
         regoPolicySnippet: 'package jarvis.authz\n\ndefault allow = false\nallow {\n  input.user_role == "SYSTEM_OWNER"\n  input.tpm_signature_present == true\n}',
-        tierRequired: 'TIER_2_USER_CONFIRM',
+        tierRequired: 'TIER_2_VOICE_CONFIRM',
         status: 'ACTIVE',
         evaluationsCount: 3,
       },
@@ -102,7 +102,7 @@ class OpaGovernanceEngine {
   public evaluateActionPolicy(
     actionName: string,
     payload: Record<string, any>
-  ): { allowed: boolean; tier: 'TIER_1_AUTO' | 'TIER_2_USER_CONFIRM' | 'TIER_3_CRITICAL_ADMIN'; matchedRule?: OpaPolicyRule; reason?: string } {
+  ): { allowed: boolean; tier: 'TIER_1_SAFE' | 'TIER_2_VOICE_CONFIRM' | 'TIER_3_CRITICAL_ADMIN'; matchedRule?: OpaPolicyRule; reason?: string } {
     this.telemetry.totalEvaluations += 1;
 
     // Find matching rule
@@ -149,7 +149,7 @@ class OpaGovernanceEngine {
     this.notify();
     return {
       allowed: true,
-      tier: 'TIER_1_AUTO',
+      tier: 'TIER_1_SAFE',
       reason: 'No restrictive OPA Rego policies matched. Action permitted under default Tier 1.',
     };
   }
