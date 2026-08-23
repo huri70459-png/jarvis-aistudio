@@ -8,6 +8,8 @@
 
 import { McpTool } from '../types';
 import { opaGovernanceEngine } from './opaGovernanceEngine';
+import { guardianConsensusEngine } from './guardianConsensusEngine';
+import { playSoundEffect } from './soundEffects';
 
 export type TaskNodeStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'retrying';
 
@@ -158,87 +160,130 @@ export function createDagPlanFromPrompt(prompt: string, availableTools: McpTool[
 
   const nodes: Record<string, TaskNode> = {};
 
-  // Intelligent task decomposition heuristic based on prompt keywords
-  if (lowerPrompt.includes('audit') || lowerPrompt.includes('code') || lowerPrompt.includes('repo')) {
-    nodes['task_list_repos'] = {
-      id: 'task_list_repos',
-      name: 'List Repositories',
-      toolId: 'tool_gh_repos',
-      serverId: 'mcp_gh',
-      description: 'Fetch accessible GitHub repositories for security & code audit',
-      inputArguments: { visibility: 'all' },
-      dependencies: [],
-      status: 'pending',
-      retryCount: 0,
-      maxRetries: 2,
-    };
+    // Phase 2.1: Plan Decomposition & Semantic Parsing (LLM Simulation)
+    // Intelligent task decomposition heuristic based on prompt keywords
+    if (lowerPrompt.includes('scan') || lowerPrompt.includes('logs') || lowerPrompt.includes('github issue')) {
+      nodes['task_scan_fs'] = {
+        id: 'task_scan_fs',
+        name: 'Scan Filesystem for Logs',
+        toolId: 'tool_fs_read',
+        serverId: 'mcp_fs',
+        description: 'Read local application crash logs for diagnostics',
+        inputArguments: { path: '/var/log/jarvis_crash.log' },
+        dependencies: [],
+        status: 'pending',
+        retryCount: 0,
+        maxRetries: 2,
+      };
 
-    nodes['task_fs_list'] = {
-      id: 'task_fs_list',
-      name: 'Inspect Workspace Files',
-      toolId: 'tool_fs_list',
-      serverId: 'mcp_fs',
-      description: 'Scan local workspace directory structure for vulnerability assessment',
-      inputArguments: { directoryPath: '/workspace' },
-      dependencies: [],
-      status: 'pending',
-      retryCount: 0,
-      maxRetries: 2,
-    };
+      nodes['task_parse_errors'] = {
+        id: 'task_parse_errors',
+        name: 'Parse Error Stacktraces',
+        toolId: 'tool_regex_parse',
+        serverId: 'mcp_core',
+        description: 'Extract critical exceptions using regex from filesystem logs',
+        inputArguments: { content: '${task_scan_fs.output.content}', pattern: 'Exception|Error|Fatal' },
+        dependencies: ['task_scan_fs'],
+        status: 'pending',
+        retryCount: 0,
+        maxRetries: 2,
+      };
 
-    nodes['task_db_query'] = {
-      id: 'task_db_query',
-      name: 'Query Security Audit Logs',
-      toolId: 'tool_pg_query',
-      serverId: 'mcp_pg',
-      description: 'Retrieve historical threat telemetry from PostgreSQL database',
-      inputArguments: { query: 'SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT 10;' },
-      dependencies: [],
-      status: 'pending',
-      retryCount: 0,
-      maxRetries: 2,
-    };
+      nodes['task_draft_issue'] = {
+        id: 'task_draft_issue',
+        name: 'Draft GitHub Issue',
+        toolId: 'tool_gh_issue_create',
+        serverId: 'mcp_gh',
+        description: 'Draft a new incident issue in GitHub based on parsed errors',
+        inputArguments: { 
+          title: 'Automated Crash Report: Engine Failure',
+          body: 'Logs extracted: ${task_parse_errors.output.matches}'
+        },
+        dependencies: ['task_parse_errors'],
+        status: 'pending',
+        retryCount: 0,
+        maxRetries: 1,
+      };
+    } else if (lowerPrompt.includes('audit') || lowerPrompt.includes('code') || lowerPrompt.includes('repo')) {
+      nodes['task_list_repos'] = {
+        id: 'task_list_repos',
+        name: 'List Repositories',
+        toolId: 'tool_gh_repos',
+        serverId: 'mcp_gh',
+        description: 'Fetch accessible GitHub repositories for security & code audit',
+        inputArguments: { visibility: 'all' },
+        dependencies: [],
+        status: 'pending',
+        retryCount: 0,
+        maxRetries: 2,
+      };
 
-    nodes['task_analyze'] = {
-      id: 'task_analyze',
-      name: 'Synthesize Cross-Domain Audit',
-      toolId: 'tool_search_web',
-      serverId: 'mcp_search',
-      description: 'Cross-reference repository findings with latest CVE advisories',
-      inputArguments: { query: 'Zero-day vulnerability advisories 2026' },
-      dependencies: ['task_list_repos', 'task_fs_list', 'task_db_query'],
-      status: 'pending',
-      retryCount: 0,
-      maxRetries: 2,
-    };
-  } else {
-    // Default multi-tool workflow
-    nodes['task_step_1'] = {
-      id: 'task_step_1',
-      name: 'Gather Initial Context',
-      toolId: availableTools[0]?.id || 'tool_fs_list',
-      serverId: availableTools[0]?.serverId || 'mcp_fs',
-      description: 'Execute initial discovery tool call for target environment',
-      inputArguments: { path: '/workspace', directoryPath: '/workspace' },
-      dependencies: [],
-      status: 'pending',
-      retryCount: 0,
-      maxRetries: 2,
-    };
+      nodes['task_fs_list'] = {
+        id: 'task_fs_list',
+        name: 'Inspect Workspace Files',
+        toolId: 'tool_fs_list',
+        serverId: 'mcp_fs',
+        description: 'Scan local workspace directory structure for vulnerability assessment',
+        inputArguments: { directoryPath: '/workspace' },
+        dependencies: [],
+        status: 'pending',
+        retryCount: 0,
+        maxRetries: 2,
+      };
 
-    nodes['task_step_2'] = {
-      id: 'task_step_2',
-      name: 'Execute Secondary Tool Operation',
-      toolId: availableTools[1]?.id || 'tool_search_web',
-      serverId: availableTools[1]?.serverId || 'mcp_search',
-      description: 'Perform parallel search or validation operation',
-      inputArguments: { query: prompt },
-      dependencies: ['task_step_1'],
-      status: 'pending',
-      retryCount: 0,
-      maxRetries: 2,
-    };
-  }
+      nodes['task_db_query'] = {
+        id: 'task_db_query',
+        name: 'Query Security Audit Logs',
+        toolId: 'tool_pg_query',
+        serverId: 'mcp_pg',
+        description: 'Retrieve historical threat telemetry from PostgreSQL database',
+        inputArguments: { query: 'SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT 10;' },
+        dependencies: [],
+        status: 'pending',
+        retryCount: 0,
+        maxRetries: 2,
+      };
+
+      nodes['task_analyze'] = {
+        id: 'task_analyze',
+        name: 'Synthesize Cross-Domain Audit',
+        toolId: 'tool_search_web',
+        serverId: 'mcp_search',
+        description: 'Cross-reference repository findings with latest CVE advisories',
+        inputArguments: { query: 'Zero-day vulnerability advisories 2026' },
+        dependencies: ['task_list_repos', 'task_fs_list', 'task_db_query'],
+        status: 'pending',
+        retryCount: 0,
+        maxRetries: 2,
+      };
+    } else {
+      // Default multi-tool workflow
+      nodes['task_step_1'] = {
+        id: 'task_step_1',
+        name: 'Gather Initial Context',
+        toolId: availableTools[0]?.id || 'tool_fs_list',
+        serverId: availableTools[0]?.serverId || 'mcp_fs',
+        description: 'Execute initial discovery tool call for target environment',
+        inputArguments: { path: '/workspace', directoryPath: '/workspace' },
+        dependencies: [],
+        status: 'pending',
+        retryCount: 0,
+        maxRetries: 2,
+      };
+
+      nodes['task_step_2'] = {
+        id: 'task_step_2',
+        name: 'Execute Secondary Tool Operation',
+        toolId: availableTools[1]?.id || 'tool_search_web',
+        serverId: availableTools[1]?.serverId || 'mcp_search',
+        description: 'Perform parallel search or validation operation',
+        inputArguments: { query: prompt },
+        dependencies: ['task_step_1'],
+        status: 'pending',
+        retryCount: 0,
+        maxRetries: 2,
+      };
+    }
 
   const executionOrder = computeTopologicalWaves(nodes);
 
@@ -297,10 +342,28 @@ export async function runDagExecution(
             // Interpolate arguments with previous outputs
             const resolvedArgs = interpolateArguments(node.inputArguments, completedNodes);
 
-            // Phase 4: Route DAG execution through OPA Rego policy evaluation
+            // Phase 3.1: Route DAG execution through OPA Rego policy evaluation
             const opaEval = opaGovernanceEngine.evaluateActionPolicy(node.toolId, resolvedArgs);
             if (!opaEval.allowed) {
               throw new Error(`OPA Governance Violation: ${opaEval.reason} (Tier: ${opaEval.tier})`);
+            }
+
+            // Phase 3.2: Multi-Model Guardian Consensus for Tier 2 and Tier 3
+            if (opaEval.tier === 'TIER_2_USER_CONFIRM' || opaEval.tier === 'TIER_3_CRITICAL_ADMIN') {
+              if (opaEval.tier === 'TIER_2_USER_CONFIRM') {
+                playSoundEffect('confirm', true);
+              }
+              
+              const auditLog = await guardianConsensusEngine.evaluateAction(
+                node.description,
+                node.serverId,
+                node.toolId,
+                opaEval.tier
+              );
+
+              if (auditLog.guardianConsensus.verdict === 'REJECT') {
+                throw new Error(`Guardian Consensus Reject: Action blocked. Only ${auditLog.guardianConsensus.votes.filter(v => v.vote === 'APPROVE').length}/5 guardians approved.`);
+              }
             }
 
             // Simulate tool latency and execution outcome (with 95% success rate or mock output)
