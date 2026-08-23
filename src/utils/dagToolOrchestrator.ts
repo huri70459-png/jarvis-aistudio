@@ -15,7 +15,7 @@ import { osActuatorEngine } from './osActuatorEngine';
 import { mcpClientBridgeEngine } from './mcpClientBridgeEngine';
 import { eqAcousticModulator } from './eqAcousticModulator';
 
-export type TaskNodeStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'retrying';
+export type TaskNodeStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'retrying' | 'awaiting_approval';
 
 export interface TaskNode {
   id: string;
@@ -111,8 +111,35 @@ export function computeTopologicalWaves(nodes: Record<string, TaskNode>): string
 }
 
 /**
+ * Traverses nested object paths safely (e.g. obj["result"]["matches"])
+ */
+function getNestedValue(obj: any, pathStr: string): any {
+  if (obj === undefined || obj === null) return undefined;
+  if (!pathStr) return obj;
+  
+  const parts = pathStr.split('.');
+  let current = obj;
+  
+  for (const part of parts) {
+    if (current === undefined || current === null) return undefined;
+    const arrayMatch = part.match(/^([a-zA-Z0-9_]+)\[(\d+)\]$/);
+    if (arrayMatch) {
+      const propName = arrayMatch[1];
+      const index = parseInt(arrayMatch[2], 10);
+      current = current[propName]?.[index];
+    } else if (typeof current === 'object' && part in current) {
+      current = current[part];
+    } else {
+      return undefined;
+    }
+  }
+  return current;
+}
+
+/**
  * Interpolates string templates in tool arguments using outputs from completed parent nodes.
- * E.g., "${node_1.output.filePath}" -> actual value from node_1 output.
+ * E.g., "${node_1.output.filePath}" or "${task_scan_fs.output.content}" -> actual value from node_1 output.
+ * Supports both exact value substitution and embedded string template replacement.
  */
 export function interpolateArguments(
   args: Record<string, any>,
@@ -122,29 +149,48 @@ export function interpolateArguments(
 
   for (const [key, value] of Object.entries(args)) {
     if (typeof value === 'string') {
-      // Check for template pattern ${nodeId.output...}
-      const match = value.match(/^\$\{(.+?)\}/);
-      if (match) {
-        const pathParts = match[1].split('.');
-        const targetNodeId = pathParts[0];
-        const targetNode = completedNodes[targetNodeId];
+      // 1. Check for exact match template pattern e.g. "${node_1.output.content}" or "${node_1.output}"
+      const exactMatch = value.match(/^\$\{([a-zA-Z0-9_-]+)(?:\.output)?(?:\.([a-zA-Z0-9_.-]+))?\}$/);
+      if (exactMatch) {
+        const nodeId = exactMatch[1];
+        const subPath = exactMatch[2];
+        const targetNode = completedNodes[nodeId];
 
         if (targetNode && targetNode.outputResult !== undefined) {
-          let currentVal = targetNode.outputResult;
-          // Traverse remainder path if any (e.g., output.path)
-          for (let i = 1; i < pathParts.length; i++) {
-            const part = pathParts[i];
-            if (currentVal !== null && typeof currentVal === 'object' && part in currentVal) {
-              currentVal = currentVal[part];
-            }
-          }
-          resolved[key] = currentVal;
-        } else {
-          resolved[key] = value; // Fallback if unresolved
+          const val = subPath 
+            ? getNestedValue(targetNode.outputResult, subPath)
+            : targetNode.outputResult;
+          
+          resolved[key] = val !== undefined ? val : value;
+          continue;
         }
-      } else {
-        resolved[key] = value;
       }
+
+      // 2. Embedded string template replacement e.g. "Error log found at ${task_1.output.path}: details ${task_2.output.summary}"
+      const replacedStr = value.replace(/\$\{([a-zA-Z0-9_-]+)(?:\.output)?(?:\.([a-zA-Z0-9_.-]+))?\}/g, (fullMatch, nodeId, subPath) => {
+        const targetNode = completedNodes[nodeId];
+        if (targetNode && targetNode.outputResult !== undefined) {
+          const val = subPath 
+            ? getNestedValue(targetNode.outputResult, subPath)
+            : targetNode.outputResult;
+
+          if (val !== undefined && val !== null) {
+            return typeof val === 'object' ? JSON.stringify(val) : String(val);
+          }
+        }
+        return fullMatch; // Return original if unresolved
+      });
+
+      resolved[key] = replacedStr;
+    } else if (Array.isArray(value)) {
+      resolved[key] = value.map(item => {
+        if (typeof item === 'string') {
+          return interpolateArguments({ v: item }, completedNodes).v;
+        } else if (item !== null && typeof item === 'object') {
+          return interpolateArguments(item, completedNodes);
+        }
+        return item;
+      });
     } else if (value !== null && typeof value === 'object') {
       resolved[key] = interpolateArguments(value, completedNodes);
     } else {
@@ -153,6 +199,68 @@ export function interpolateArguments(
   }
 
   return resolved;
+}
+
+/**
+ * Calls the backend Gemini Structured Schema DAG endpoint (/api/jarvis/generate-dag)
+ * to decompose complex user prompts dynamically into dependent execution waves.
+ */
+export async function generateDagPlanWithGemini(
+  prompt: string,
+  availableTools: McpTool[] = []
+): Promise<ExecutionPlan> {
+  try {
+    const response = await fetch('/api/jarvis/generate-dag', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, availableTools }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: Failed to generate dynamic DAG graph`);
+    }
+
+    const data = await response.json();
+    const planId = data.planId || `plan_gemini_${Date.now()}`;
+    const rawNodes: any[] = Array.isArray(data.nodes) ? data.nodes : [];
+
+    const nodes: Record<string, TaskNode> = {};
+
+    rawNodes.forEach((nodeData, idx) => {
+      const nodeId = nodeData.id || `task_${idx + 1}`;
+      nodes[nodeId] = {
+        id: nodeId,
+        name: nodeData.name || `Task Step ${idx + 1}`,
+        toolId: nodeData.toolId || 'execute_os_command',
+        serverId: nodeData.serverId || 'os_actuator',
+        description: nodeData.description || nodeData.name || 'Execute step',
+        inputArguments: nodeData.inputArguments || {},
+        dependencies: Array.isArray(nodeData.dependencies) ? nodeData.dependencies : [],
+        status: 'pending',
+        retryCount: 0,
+        maxRetries: typeof nodeData.maxRetries === 'number' ? nodeData.maxRetries : 2,
+      };
+    });
+
+    // Fallback if returned nodes list was empty
+    if (Object.keys(nodes).length === 0) {
+      return createDagPlanFromPrompt(prompt, availableTools);
+    }
+
+    const executionOrder = computeTopologicalWaves(nodes);
+
+    return {
+      planId,
+      prompt,
+      nodes,
+      executionOrder,
+      status: 'draft',
+      createdAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    console.warn('[DAG Orchestrator] Gemini DAG endpoint unreachable, using heuristic plan:', err);
+    return createDagPlanFromPrompt(prompt, availableTools);
+  }
 }
 
 /**

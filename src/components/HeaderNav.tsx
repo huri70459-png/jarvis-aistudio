@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { SystemStats, JarvisSettings } from '../types';
-import { Cpu, HardDrive, Activity, ShieldCheck, Volume2, VolumeX, AlertTriangle, FileText, Terminal, Radio, Settings, Sparkles, Zap, Scan, Network, Database, Code2, Sliders, Brain, Users, Keyboard, BookOpen, ChevronDown, Eye, Layers, Shield, Wand2, Search, Bell } from 'lucide-react';
+import { Cpu, HardDrive, Activity, ShieldCheck, Volume2, VolumeX, AlertTriangle, FileText, Terminal, Radio, Settings, Sparkles, Zap, Scan, Network, Database, Code2, Sliders, Brain, Users, Keyboard, BookOpen, ChevronDown, Eye, Layers, Shield, Wand2, Search, Bell, Columns } from 'lucide-react';
 import { playSoundEffect } from '../utils/soundEffects';
 import { COLOR_PALETTES } from '../utils/settingsManager';
 
@@ -57,6 +57,8 @@ interface HeaderNavProps {
   onToggleToolbox: () => void;
   isAiDeckOpen?: boolean;
   onToggleAiDeck?: () => void;
+  isSplitViewEnabled?: boolean;
+  onToggleSplitView?: () => void;
 }
 
 export const HeaderNav: React.FC<HeaderNavProps> = ({
@@ -112,6 +114,8 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   onToggleToolbox,
   isAiDeckOpen = false,
   onToggleAiDeck,
+  isSplitViewEnabled = false,
+  onToggleSplitView,
 }) => {
   const currentPalette = COLOR_PALETTES[settings?.theme?.palette || 'cyan'] || COLOR_PALETTES.cyan;
   const isAmoled = settings?.theme?.mode === 'amoled';
@@ -801,16 +805,40 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                 if (onOpenUnifiedSearch) onOpenUnifiedSearch();
                 playSoundEffect('click', soundEnabled);
               }}
-              aria-label="Open Unified In-Memory Search (Ctrl + K)"
+              aria-label="Open Unified Quick Launcher (Cmd + K / Option + Space)"
               className={`p-2 rounded-md border transition-all shadow-sm flex items-center space-x-1.5 ${
                 isLight
                   ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-cyan-50 hover:border-cyan-300 hover:text-cyan-800'
                   : 'bg-[#0a0a0f] border-cyan-500/30 text-cyan-400 hover:text-cyan-200 hover:border-cyan-400'
               }`}
-              title="Unified In-Memory Search Index (Ctrl + K / Cmd + K)"
+              title="Global Quick Launcher (Cmd + K / Option + Space)"
             >
               <Search className="w-4 h-4" />
-              <span className="hidden xl:inline text-[10px] font-mono font-bold uppercase">Search</span>
+              <span className="hidden xl:inline text-[10px] font-mono font-bold uppercase">Launcher</span>
+            </button>
+
+            {/* Side-by-Side Split View Button (Claude Desktop Style) */}
+            <button
+              onClick={() => {
+                if (onToggleSplitView) onToggleSplitView();
+                playSoundEffect('click', soundEnabled);
+              }}
+              aria-label="Toggle Side-by-Side Dual-Pane Split View (Cmd + Shift + S)"
+              className={`p-2 rounded-md border transition-all shadow-sm flex items-center space-x-1.5 ${
+                isSplitViewEnabled
+                  ? isLight
+                    ? 'bg-cyan-100 border-cyan-500 text-cyan-900 font-bold shadow-md'
+                    : 'bg-cyan-950/80 border-cyan-400 text-cyan-200 shadow-[0_0_12px_rgba(6,182,212,0.3)]'
+                  : isLight
+                  ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-cyan-50 hover:border-cyan-300'
+                  : 'bg-[#0a0a0f] border-white/10 text-gray-300 hover:text-cyan-300 hover:border-cyan-500/40'
+              }`}
+              title="Toggle Side-by-Side Dual-Pane Workspace (Cmd + Shift + S)"
+            >
+              <Columns className={`w-4 h-4 ${isSplitViewEnabled ? 'text-cyan-400 animate-pulse' : ''}`} />
+              <span className="hidden xl:inline text-[10px] font-mono font-bold uppercase">
+                {isSplitViewEnabled ? 'Split ON' : 'Split View'}
+              </span>
             </button>
 
             {/* Consolidated Notification Center Bell */}

@@ -21,6 +21,9 @@ class EdgeVoicePipeline {
   private analyserNode: AnalyserNode | null = null;
   private gainNode: GainNode | null = null;
   private scriptProcessor: ScriptProcessorNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
+  private workletBlobUrl: string | null = null;
+  private activeAbortController: AbortController | null = null;
   private animationFrameId: number | null = null;
 
   // Settings
@@ -146,7 +149,7 @@ class EdgeVoicePipeline {
   }
 
   /**
-   * Start microphone capture and 16kHz PCM stream processing
+   * Start microphone capture and 16kHz PCM stream processing via AudioWorkletNode
    */
   public async startMicrophoneCapture(): Promise<boolean> {
     if (this.isMicActive) return true;
@@ -187,15 +190,67 @@ class EdgeVoicePipeline {
       sourceNode.connect(this.gainNode);
       this.gainNode.connect(this.analyserNode);
 
-      // Connect ScriptProcessorNode to run VAD/DSP logic inside exact sub-20ms audio processing intervals
-      this.scriptProcessor = this.audioContext.createScriptProcessor(256, 1, 1);
-      this.scriptProcessor.onaudioprocess = (event) => {
-        if (!this.isMicActive) return;
-        const inputBuffer = event.inputBuffer.getChannelData(0);
-        this.processPcmBlock(inputBuffer);
-      };
-      this.analyserNode.connect(this.scriptProcessor);
-      this.scriptProcessor.connect(this.audioContext.destination);
+      // Phase 3: Web Audio AudioWorkletNode setup on dedicated audio thread
+      let workletSuccess = false;
+      if (this.audioContext.audioWorklet) {
+        try {
+          const processorCode = `
+            class JarvisAudioProcessor extends AudioWorkletProcessor {
+              constructor() {
+                super();
+                this.bufferSize = 256;
+                this.buffer = new Float32Array(this.bufferSize);
+                this.bufferIdx = 0;
+              }
+              process(inputs) {
+                const input = inputs[0];
+                if (input && input.length > 0) {
+                  const channelData = input[0];
+                  for (let i = 0; i < channelData.length; i++) {
+                    this.buffer[this.bufferIdx++] = channelData[i];
+                    if (this.bufferIdx >= this.bufferSize) {
+                      this.port.postMessage({ pcm: Array.from(this.buffer) });
+                      this.bufferIdx = 0;
+                    }
+                  }
+                }
+                return true;
+              }
+            }
+            registerProcessor('jarvis-audio-processor', JarvisAudioProcessor);
+          `;
+          const blob = new Blob([processorCode], { type: 'application/javascript' });
+          this.workletBlobUrl = URL.createObjectURL(blob);
+          await this.audioContext.audioWorklet.addModule(this.workletBlobUrl);
+
+          this.workletNode = new AudioWorkletNode(this.audioContext, 'jarvis-audio-processor');
+          this.workletNode.port.onmessage = (event: MessageEvent) => {
+            if (!this.isMicActive) return;
+            if (event.data && event.data.pcm) {
+              this.processPcmBlock(new Float32Array(event.data.pcm));
+            }
+          };
+
+          this.analyserNode.connect(this.workletNode);
+          this.workletNode.connect(this.audioContext.destination);
+          workletSuccess = true;
+          console.log('[JarvisVoice] AudioWorkletNode active on dedicated audio rendering thread.');
+        } catch (workletErr) {
+          console.warn('[JarvisVoice] AudioWorkletNode setup failed, using ScriptProcessorNode fallback:', workletErr);
+        }
+      }
+
+      if (!workletSuccess) {
+        // Fallback to ScriptProcessorNode
+        this.scriptProcessor = this.audioContext.createScriptProcessor(256, 1, 1);
+        this.scriptProcessor.onaudioprocess = (event) => {
+          if (!this.isMicActive) return;
+          const inputBuffer = event.inputBuffer.getChannelData(0);
+          this.processPcmBlock(inputBuffer);
+        };
+        this.analyserNode.connect(this.scriptProcessor);
+        this.scriptProcessor.connect(this.audioContext.destination);
+      }
 
       this.isMicActive = true;
       this.currentSttState = 'LISTENING';
@@ -214,7 +269,7 @@ class EdgeVoicePipeline {
   }
 
   /**
-   * Stop microphone capture
+   * Stop microphone capture and clean up AudioWorkletNode
    */
   public stopMicrophoneCapture() {
     this.isMicActive = false;
@@ -224,6 +279,21 @@ class EdgeVoicePipeline {
     if (this.animationFrameId) {
       cancelAnimationFrame(this.animationFrameId);
       this.animationFrameId = null;
+    }
+
+    if (this.workletNode) {
+      try {
+        this.workletNode.port.onmessage = null;
+        this.workletNode.disconnect();
+      } catch (_) {}
+      this.workletNode = null;
+    }
+
+    if (this.workletBlobUrl) {
+      try {
+        URL.revokeObjectURL(this.workletBlobUrl);
+      } catch (_) {}
+      this.workletBlobUrl = null;
     }
 
     if (this.scriptProcessor) {
@@ -443,7 +513,22 @@ class EdgeVoicePipeline {
       window.speechSynthesis.cancel();
     }
 
-    // 3. Play cybernetic ducking audio feedback cue
+    // 3. Phase 3: Send WebSocket & HTTP AbortSignal to cancel running server operations instantly
+    if (this.wsConnection && this.wsConnection.readyState === WebSocket.OPEN) {
+      this.wsConnection.send(JSON.stringify({
+        type: 'interrupt',
+        reason,
+        timestamp: Date.now()
+      }));
+    }
+
+    fetch('/api/jarvis/interrupt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason, timestamp: Date.now() })
+    }).catch(() => {});
+
+    // 4. Play cybernetic ducking audio feedback cue
     playSoundEffect('barge_in_duck', true);
 
     // 4. Update internal state

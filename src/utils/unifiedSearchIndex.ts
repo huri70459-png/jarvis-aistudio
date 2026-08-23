@@ -192,6 +192,28 @@ class UnifiedSearchIndex {
 
       // Essential Commands
       {
+        id: 'cmd_split_view',
+        category: 'COMMANDS',
+        title: 'Toggle Dual-Pane Split View (Cmd+Shift+S)',
+        subtitle: 'Workspace Layout Command',
+        snippet: 'Snaps Voice Command Controls side-by-side with Artifact Canvas in a 50/50, 60/40, or 40/60 split screen.',
+        tags: ['split', 'dual', 'pane', 'layout', 'canvas', 'voice', 'ergonomics', 'cmd+shift+s'],
+        actionType: 'EXECUTE_COMMAND',
+        actionPayload: { command: 'toggle split view' },
+        securityTier: 'TIER_1_SAFE'
+      },
+      {
+        id: 'cmd_artifact_canvas',
+        category: 'COMMANDS',
+        title: 'Open Artifact Canvas & Visual Code Diffing',
+        subtitle: 'Workspace Command',
+        snippet: 'Launches full interactive sketchpad, live code previews, version timeline scrubbing, and green/red code diffs.',
+        tags: ['artifact', 'canvas', 'sketchpad', 'diff', 'code', 'version', 'timeline'],
+        actionType: 'EXECUTE_COMMAND',
+        actionPayload: { command: 'open artifact canvas' },
+        securityTier: 'TIER_1_SAFE'
+      },
+      {
         id: 'cmd_system_status',
         category: 'COMMANDS',
         title: 'Query System Stats & Kernel Affinity',

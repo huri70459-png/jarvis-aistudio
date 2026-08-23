@@ -150,13 +150,18 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
       >
         {/* Search Input Header */}
         <div className="p-3.5 border-b border-cyan-500/30 bg-black/40 flex items-center space-x-3">
-          <Search className="w-5 h-5 text-cyan-400 shrink-0 animate-pulse" />
+          <div className="flex items-center space-x-2 shrink-0">
+            <Command className="w-5 h-5 text-cyan-400 animate-pulse" />
+            <span className="text-[10px] bg-cyan-950 text-cyan-300 border border-cyan-500/40 px-1.5 py-0.5 rounded uppercase font-bold hidden sm:inline-block">
+              Quick Launcher
+            </span>
+          </div>
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={e => setQuery(e.target.value)}
-            placeholder="Search blueprints, downloads, macros, commands, or AI tools..."
+            placeholder="Type to search actions, switch views, run commands, or scrub artifacts..."
             className="w-full bg-transparent border-none text-white text-sm focus:outline-none placeholder-gray-500"
           />
           {query && (
@@ -167,9 +172,10 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
               <X className="w-4 h-4" />
             </button>
           )}
-          <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-black border border-white/10 text-[10px] text-gray-400">
-            ESC to exit
-          </span>
+          <div className="hidden sm:flex items-center space-x-1 shrink-0 text-[10px] text-gray-400">
+            <span className="px-1.5 py-0.5 rounded bg-black border border-white/10">⌘K</span>
+            <span className="px-1.5 py-0.5 rounded bg-black border border-white/10">Option+Space</span>
+          </div>
         </div>
 
         {/* Category Pills & Performance Metrics */}

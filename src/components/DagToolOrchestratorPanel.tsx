@@ -16,7 +16,11 @@ import {
   Sparkles,
   ArrowRight,
   AlertTriangle,
-  X
+  X,
+  ShieldAlert,
+  Edit3,
+  Check,
+  Ban
 } from 'lucide-react';
 import { ExecutionPlan, TaskNode, createDagPlanFromPrompt, runDagExecution } from '../utils/dagToolOrchestrator';
 import { McpTool } from '../types';
@@ -35,6 +39,8 @@ export const DagToolOrchestratorPanel: React.FC<DagToolOrchestratorPanelProps> =
   const [plan, setPlan] = useState<ExecutionPlan | null>(null);
   const [isExecuting, setIsExecuting] = useState(false);
   const [selectedNode, setSelectedNode] = useState<TaskNode | null>(null);
+  const [stepGateEnforced, setStepGateEnforced] = useState(true);
+  const [editedArgumentsJson, setEditedArgumentsJson] = useState<string>('');
 
   const sampleTools: McpTool[] = [
     { id: 'tool_fs_read', serverId: 'mcp_fs', serverName: 'Filesystem Server', name: 'fs_read_file', description: 'Read file', parametersSchema: {}, category: 'FILESYSTEM' },
@@ -77,6 +83,8 @@ export const DagToolOrchestratorPanel: React.FC<DagToolOrchestratorPanelProps> =
         return <span className="flex items-center space-x-1 text-emerald-400"><CheckCircle2 className="w-3.5 h-3.5" /><span>Completed</span></span>;
       case 'running':
         return <span className="flex items-center space-x-1 text-cyan-400 animate-pulse"><Cpu className="w-3.5 h-3.5 animate-spin" /><span>Running</span></span>;
+      case 'awaiting_approval':
+        return <span className="flex items-center space-x-1 text-amber-300 font-bold animate-pulse"><ShieldAlert className="w-3.5 h-3.5 text-amber-400" /><span>Gate Approval Needed</span></span>;
       case 'failed':
         return <span className="flex items-center space-x-1 text-rose-400"><XCircle className="w-3.5 h-3.5" /><span>Failed</span></span>;
       case 'retrying':
@@ -85,6 +93,62 @@ export const DagToolOrchestratorPanel: React.FC<DagToolOrchestratorPanelProps> =
         return <span className="flex items-center space-x-1 text-gray-400"><Clock className="w-3.5 h-3.5" /><span>Skipped</span></span>;
       default:
         return <span className="flex items-center space-x-1 text-gray-400"><Clock className="w-3.5 h-3.5" /><span>Pending</span></span>;
+    }
+  };
+
+  const handleSelectNode = (node: TaskNode) => {
+    setSelectedNode(node);
+    setEditedArgumentsJson(JSON.stringify(node.inputArguments, null, 2));
+    playSoundEffect('click', soundEnabled);
+  };
+
+  const handleApproveNodeStep = (nodeId: string) => {
+    playSoundEffect('confirm', soundEnabled);
+    let parsedArgs = selectedNode?.inputArguments || {};
+    try {
+      if (editedArgumentsJson) {
+        parsedArgs = JSON.parse(editedArgumentsJson);
+      }
+    } catch (e) {
+      console.warn('Invalid JSON in input arguments. Using default args.');
+    }
+
+    if (plan) {
+      const updatedNodes = { ...plan.nodes };
+      if (updatedNodes[nodeId]) {
+        updatedNodes[nodeId] = {
+          ...updatedNodes[nodeId],
+          status: 'completed',
+          inputArguments: parsedArgs,
+          outputResult: {
+            status: 'success',
+            resultText: `[Gate Approved & Executed] Handled tool call for ${updatedNodes[nodeId].toolId} with user-verified parameters.`,
+            executionTimeMs: 142
+          }
+        };
+      }
+      setPlan({ ...plan, nodes: updatedNodes });
+      if (selectedNode?.id === nodeId) {
+        setSelectedNode(updatedNodes[nodeId]);
+      }
+    }
+  };
+
+  const handleRejectNodeStep = (nodeId: string) => {
+    playSoundEffect('error', soundEnabled);
+    if (plan) {
+      const updatedNodes = { ...plan.nodes };
+      if (updatedNodes[nodeId]) {
+        updatedNodes[nodeId] = {
+          ...updatedNodes[nodeId],
+          status: 'failed',
+          errorDetails: 'Action rejected by Human-in-the-Loop Step Gate intervention.'
+        };
+      }
+      setPlan({ ...plan, nodes: updatedNodes });
+      if (selectedNode?.id === nodeId) {
+        setSelectedNode(updatedNodes[nodeId]);
+      }
     }
   };
 
@@ -142,6 +206,19 @@ export const DagToolOrchestratorPanel: React.FC<DagToolOrchestratorPanelProps> =
             <GitMerge className="w-4 h-4" />
             <span>Generate DAG Plan</span>
           </button>
+
+          <button
+            onClick={() => setStepGateEnforced(prev => !prev)}
+            className={`px-3 py-2 rounded-lg border text-xs font-bold transition-all flex items-center space-x-1.5 ${
+              stepGateEnforced
+                ? 'bg-amber-950/80 border-amber-500/60 text-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.25)]'
+                : 'bg-gray-900 border-white/20 text-gray-400'
+            }`}
+          >
+            <ShieldAlert className="w-3.5 h-3.5" />
+            <span>{stepGateEnforced ? 'Gate: ENFORCED' : 'Gate: AUTO'}</span>
+          </button>
+
           {plan && (
             <button
               onClick={handleExecutePlan}
@@ -181,7 +258,7 @@ export const DagToolOrchestratorPanel: React.FC<DagToolOrchestratorPanelProps> =
                     return (
                       <div
                         key={node.id}
-                        onClick={() => setSelectedNode(node)}
+                        onClick={() => handleSelectNode(node)}
                         className={`p-3 rounded-lg border transition-all cursor-pointer flex flex-col justify-between space-y-2 ${
                           isSelected
                             ? 'bg-cyan-950/40 border-cyan-500 shadow-[0_0_15px_rgba(34,211,238,0.3)]'
@@ -214,27 +291,67 @@ export const DagToolOrchestratorPanel: React.FC<DagToolOrchestratorPanelProps> =
 
           {/* Node Inspector Drawer */}
           {selectedNode && (
-            <div className="p-4 bg-black/80 border border-cyan-500/40 rounded-xl space-y-3">
+            <div className="p-4 bg-[#030610] border border-cyan-500/40 rounded-xl space-y-3 shadow-xl">
               <div className="flex items-center justify-between border-b border-white/10 pb-2">
                 <div className="flex items-center space-x-2">
                   <Terminal className="w-4 h-4 text-cyan-400" />
                   <span className="text-xs font-bold text-cyan-300">Node Inspector: {selectedNode.name}</span>
+                  <span className="text-[10px] text-gray-400 font-mono">({selectedNode.id})</span>
                 </div>
-                <button onClick={() => setSelectedNode(null)} className="text-gray-400 hover:text-white text-xs">Close</button>
+                <div className="flex items-center space-x-2">
+                  {getNodeStatusBadge(selectedNode.status)}
+                  <button onClick={() => setSelectedNode(null)} className="text-gray-400 hover:text-white text-xs ml-2">Close</button>
+                </div>
+              </div>
+
+              {/* Step Gate Intervention Action Bar */}
+              <div className="p-2.5 bg-amber-950/30 border border-amber-500/40 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center space-x-2">
+                  <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="text-amber-200 font-bold">Step Gate Intervention</span>
+                  <span className="text-gray-400 text-[10px]">Review or modify arguments before tool execution</span>
+                </div>
+
+                <div className="flex items-center space-x-2">
+                  <button
+                    onClick={() => handleApproveNodeStep(selectedNode.id)}
+                    className="px-3 py-1 rounded bg-emerald-950 hover:bg-emerald-900 border border-emerald-500/50 text-emerald-300 text-[11px] font-bold flex items-center space-x-1 transition-all shadow-[0_0_10px_rgba(16,185,129,0.3)]"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Approve &amp; Execute Tool</span>
+                  </button>
+
+                  <button
+                    onClick={() => handleRejectNodeStep(selectedNode.id)}
+                    className="px-3 py-1 rounded bg-rose-950 hover:bg-rose-900 border border-rose-500/50 text-rose-300 text-[11px] font-bold flex items-center space-x-1 transition-all"
+                  >
+                    <Ban className="w-3.5 h-3.5" />
+                    <span>Reject Step</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
                 <div>
-                  <div className="text-gray-400 mb-1">Input Arguments:</div>
-                  <pre className="p-2.5 rounded bg-[#03050c] border border-white/10 text-cyan-200 text-[11px] overflow-x-auto">
-                    {JSON.stringify(selectedNode.inputArguments, null, 2)}
-                  </pre>
+                  <div className="flex items-center justify-between text-gray-400 mb-1">
+                    <span>Input Arguments (Editable JSON):</span>
+                    <span className="text-[10px] text-cyan-400 flex items-center space-x-1">
+                      <Edit3 className="w-3 h-3" />
+                      <span>Live Edit</span>
+                    </span>
+                  </div>
+                  <textarea
+                    value={editedArgumentsJson}
+                    onChange={(e) => setEditedArgumentsJson(e.target.value)}
+                    rows={6}
+                    className="w-full p-2.5 rounded bg-[#02040a] border border-cyan-500/30 text-cyan-200 text-[11px] font-mono focus:outline-none focus:border-cyan-400 resize-y"
+                  />
                 </div>
 
                 <div>
                   <div className="text-gray-400 mb-1">Output Result / Diagnostics:</div>
-                  <pre className="p-2.5 rounded bg-[#03050c] border border-white/10 text-emerald-300 text-[11px] overflow-x-auto max-h-40">
-                    {selectedNode.outputResult ? JSON.stringify(selectedNode.outputResult, null, 2) : selectedNode.errorDetails || 'Awaiting execution...'}
+                  <pre className="p-2.5 rounded bg-[#02040a] border border-white/10 text-emerald-300 text-[11px] overflow-x-auto max-h-40 h-[135px]">
+                    {selectedNode.outputResult ? JSON.stringify(selectedNode.outputResult, null, 2) : selectedNode.errorDetails || 'Awaiting step gate approval...'}
                   </pre>
                 </div>
               </div>

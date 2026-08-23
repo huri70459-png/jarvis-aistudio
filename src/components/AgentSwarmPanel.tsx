@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Network, Play, Terminal, Users, Cpu, ShieldCheck, FileCode, CheckCircle, Database, Server, Activity } from 'lucide-react';
+import { Network, Play, Terminal, Users, Cpu, ShieldCheck, FileCode, CheckCircle, Database, Server, Activity, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { AgentSwarmTelemetry, JarvisSettings } from '../types';
 import { agentSwarmEngine } from '../utils/agentSwarmEngine';
+import { backgroundLintEngine, CodeQualityTelemetry } from '../utils/backgroundLintEngine';
 import { playSoundEffect } from '../utils/soundEffects';
 import { AgentRoutingGraph } from './AgentRoutingGraph';
 
@@ -17,11 +18,16 @@ export const AgentSwarmPanel: React.FC<AgentSwarmPanelProps> = ({
   onClose,
 }) => {
   const [telemetry, setTelemetry] = useState<AgentSwarmTelemetry>(agentSwarmEngine.getTelemetry());
+  const [qualityTelemetry, setQualityTelemetry] = useState<CodeQualityTelemetry>(backgroundLintEngine.getTelemetry());
   const [managerPrompt, setManagerPrompt] = useState('Implement a secure local cache layer for the database index');
 
   useEffect(() => {
-    const unsub = agentSwarmEngine.subscribe((t) => setTelemetry(t));
-    return unsub;
+    const unsub1 = agentSwarmEngine.subscribe((t) => setTelemetry(t));
+    const unsub2 = backgroundLintEngine.subscribe((q) => setQualityTelemetry(q));
+    return () => {
+      unsub1();
+      unsub2();
+    };
   }, []);
 
   const handleLaunchSwarm = () => {
@@ -71,10 +77,42 @@ export const AgentSwarmPanel: React.FC<AgentSwarmPanelProps> = ({
               </span>
             </div>
             <p className="text-xs text-gray-400 mt-0.5 font-mono">
-              Parallel Task Delegation & Output Consolidation Topology
+              Parallel Task Delegation &amp; Output Consolidation Topology
             </p>
           </div>
         </div>
+      </div>
+
+      {/* Real-time Background Code Quality Status Strip (CodeX Benchmark) */}
+      <div className="bento-inner-panel p-2.5 bg-black/60 border border-emerald-500/30 rounded-lg mb-4 flex flex-wrap items-center justify-between gap-2 text-xs font-mono relative z-10">
+        <div className="flex items-center space-x-3 flex-wrap gap-y-1">
+          <div className="flex items-center space-x-1.5 bg-emerald-950/80 text-emerald-300 border border-emerald-500/40 px-2.5 py-1 rounded">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="font-bold">Linting:</span>
+            <span className="text-emerald-200">{qualityTelemetry.lintStatus}</span>
+          </div>
+
+          <div className="flex items-center space-x-1.5 bg-cyan-950/80 text-cyan-300 border border-cyan-500/40 px-2.5 py-1 rounded">
+            <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="font-bold">Build:</span>
+            <span className="text-cyan-200">{qualityTelemetry.buildStatus} ({qualityTelemetry.bundleSizeKb}kB)</span>
+          </div>
+
+          <div className="flex items-center space-x-1.5 bg-indigo-950/80 text-indigo-300 border border-indigo-500/40 px-2.5 py-1 rounded">
+            <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400" />
+            <span className="font-bold">Types:</span>
+            <span className="text-indigo-200">{qualityTelemetry.typeStatus}</span>
+          </div>
+        </div>
+
+        <button
+          onClick={() => backgroundLintEngine.runVerification(soundEnabled)}
+          disabled={qualityTelemetry.isVerifying}
+          className="px-2.5 py-1 rounded bg-emerald-950 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-200 text-[11px] font-bold flex items-center space-x-1 transition-all disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3 h-3 ${qualityTelemetry.isVerifying ? 'animate-spin text-emerald-400' : ''}`} />
+          <span>{qualityTelemetry.isVerifying ? 'Verifying...' : 'Re-verify Quality'}</span>
+        </button>
       </div>
 
       {/* Control Strip */}

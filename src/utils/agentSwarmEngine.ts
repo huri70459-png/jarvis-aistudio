@@ -70,6 +70,13 @@ class AgentSwarmEngine {
     };
     this.notify();
 
+    // Dispatch background server call to /api/jarvis/swarm
+    fetch('/api/jarvis/swarm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ managerPrompt })
+    }).catch(err => console.warn('[Swarm Engine] Server swarm endpoint notice:', err));
+
     // Simulate Manager decomposing and delegating
     await this.delay(600);
     this.updateAgent('agt_mngr', { status: 'EXECUTING', currentTask: 'Delegating parallel sub-tasks with vector memory context...' });

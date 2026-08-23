@@ -3,12 +3,13 @@ import {
   Terminal, Activity, Play, ShieldCheck, Box, HardDrive, LayoutTemplate,
   Globe, Cpu, RefreshCw, Download, Copy, Check, Server, Monitor,
   ExternalLink, Layers, Search, Code2, MousePointerClick, Command, Sliders,
-  ShieldAlert, Settings
+  ShieldAlert, Settings, CheckCircle2
 } from 'lucide-react';
 import { OsActuatorTelemetry, JarvisSettings } from '../types';
 import {
   osActuatorEngine, ActuatorExecutionTarget, SystemInfo, OsProcess, BrowserActuationResult
 } from '../utils/osActuatorEngine';
+import { backgroundLintEngine, CodeQualityTelemetry } from '../utils/backgroundLintEngine';
 import { playSoundEffect } from '../utils/soundEffects';
 
 interface OsActuatorPanelProps {
@@ -23,6 +24,7 @@ export const OsActuatorPanel: React.FC<OsActuatorPanelProps> = ({
   onClose,
 }) => {
   const [telemetry, setTelemetry] = useState<OsActuatorTelemetry>(osActuatorEngine.getTelemetry());
+  const [qualityTelemetry, setQualityTelemetry] = useState<CodeQualityTelemetry>(backgroundLintEngine.getTelemetry());
   const [activeTab, setActiveTab] = useState<'SHELL' | 'SYSTEM' | 'BROWSER' | 'DAEMON' | 'CONTROLLER'>('SHELL');
   const [executionTarget, setExecutionTarget] = useState<ActuatorExecutionTarget>(osActuatorEngine.getExecutionTarget());
 
@@ -57,10 +59,14 @@ export const OsActuatorPanel: React.FC<OsActuatorPanelProps> = ({
   const [copiedScript, setCopiedScript] = useState(false);
 
   useEffect(() => {
-    const unsub = osActuatorEngine.subscribe((t) => setTelemetry(t));
+    const unsub1 = osActuatorEngine.subscribe((t) => setTelemetry(t));
+    const unsub2 = backgroundLintEngine.subscribe((q) => setQualityTelemetry(q));
     loadSystemSpecs();
     fetchDaemonScript('python');
-    return unsub;
+    return () => {
+      unsub1();
+      unsub2();
+    };
   }, []);
 
   const loadSystemSpecs = async () => {
@@ -220,6 +226,27 @@ export const OsActuatorPanel: React.FC<OsActuatorPanelProps> = ({
             <p className="text-xs text-gray-400 mt-0.5 font-mono">
               Container Microkernel Shell &bull; Playwright Web Automation &bull; Native Desktop Agent Connector
             </p>
+          </div>
+        </div>
+
+        {/* Real-time Background Code Quality Badges (CodeX Benchmark) */}
+        <div className="flex items-center space-x-2 text-xs font-mono bg-black/60 px-3 py-1.5 rounded-lg border border-cyan-500/30">
+          <div className="flex items-center space-x-1 text-emerald-400">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span className="font-bold">Lint:</span>
+            <span>{qualityTelemetry.lintStatus}</span>
+          </div>
+          <span className="text-gray-600">|</span>
+          <div className="flex items-center space-x-1 text-cyan-300">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span className="font-bold">Build:</span>
+            <span>{qualityTelemetry.buildStatus}</span>
+          </div>
+          <span className="text-gray-600">|</span>
+          <div className="flex items-center space-x-1 text-indigo-300">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span className="font-bold">Types:</span>
+            <span>{qualityTelemetry.typeStatus}</span>
           </div>
         </div>
 

@@ -510,6 +510,26 @@ export interface WebRtcTelemetry {
 // MVP 7: Dynamic Artifact Rendering Canvas Types
 export type ArtifactType = 'CODE' | 'D3_CHART' | 'MARKDOWN' | 'HTML_PREVIEW' | 'JSON_DATA';
 
+export interface ArtifactVersionHistory {
+  version: number;
+  content: string;
+  timestamp: string;
+  authorModel?: string;
+  commitMessage?: string;
+}
+
+export interface WorkspaceFileDiff {
+  id: string;
+  filePath: string;
+  status: 'MODIFIED' | 'CREATED' | 'DELETED';
+  additions: number;
+  deletions: number;
+  oldContent: string;
+  newContent: string;
+  isStaged: boolean;
+  language?: string;
+}
+
 export interface ArtifactItem {
   id: string;
   title: string;
@@ -520,6 +540,8 @@ export interface ArtifactItem {
   version: number;
   isSandboxed: boolean;
   authorModel: string;
+  history?: ArtifactVersionHistory[];
+  workspaceDiffs?: WorkspaceFileDiff[];
 }
 
 // MVP 8: EQ-Adaptive Acoustic Modulator Types

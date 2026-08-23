@@ -2,9 +2,42 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import { 
   Code2, Play, Copy, Check, Trash2, Cpu, Sparkles, Mic, Volume2, 
-  Brush, Square, Circle, Activity, Info, Layers, Undo, Download, FileText
+  Brush, Square, Circle, Activity, Info, Layers, Undo, Download, FileText,
+  GitCompare, History, Clock, Plus, Minus
 } from 'lucide-react';
-import { ArtifactItem, ArtifactType, JarvisSettings } from '../types';
+import { ArtifactItem, ArtifactType, JarvisSettings, ArtifactVersionHistory } from '../types';
+
+interface DiffLine {
+  type: 'added' | 'removed' | 'unchanged';
+  text: string;
+  lineNumOld?: number;
+  lineNumNew?: number;
+}
+
+function computeSimpleDiff(oldText: string, newText: string): DiffLine[] {
+  const oldLines = oldText ? oldText.split('\n') : [];
+  const newLines = newText ? newText.split('\n') : [];
+  const result: DiffLine[] = [];
+
+  let i = 0, j = 0;
+  let lineOld = 1, lineNew = 1;
+
+  while (i < oldLines.length || j < newLines.length) {
+    if (i < oldLines.length && j < newLines.length && oldLines[i] === newLines[j]) {
+      result.push({ type: 'unchanged', text: oldLines[i], lineNumOld: lineOld++, lineNumNew: lineNew++ });
+      i++;
+      j++;
+    } else if (j < newLines.length && (!oldLines.includes(newLines[j]) || i >= oldLines.length)) {
+      result.push({ type: 'added', text: newLines[j], lineNumNew: lineNew++ });
+      j++;
+    } else if (i < oldLines.length) {
+      result.push({ type: 'removed', text: oldLines[i], lineNumOld: lineOld++ });
+      i++;
+    }
+  }
+
+  return result;
+}
 import { artifactManager } from '../utils/artifactManager';
 import { playSoundEffect } from '../utils/soundEffects';
 import { downloadFile } from '../utils/cardExporter';
@@ -36,7 +69,10 @@ export const ArtifactCanvasPanel: React.FC<ArtifactCanvasPanelProps> = ({
   const [artifacts, setArtifacts] = useState<ArtifactItem[]>(artifactManager.getArtifacts());
   const [selectedArtifactId, setSelectedArtifactId] = useState<string>(artifacts[0]?.id || '');
   const [copied, setCopied] = useState(false);
-  const [activeTab, setActiveTab] = useState<'PREVIEW' | 'SKETCHPAD' | 'SOURCE' | 'CONSOLE'>('SKETCHPAD');
+  const [activeTab, setActiveTab] = useState<'PREVIEW' | 'SKETCHPAD' | 'SOURCE' | 'DIFF' | 'MULTI_DIFF' | 'CONSOLE'>('MULTI_DIFF');
+  const [scrubVersion, setScrubVersion] = useState<number>(1);
+  const [selectedDiffFileId, setSelectedDiffFileId] = useState<string>('diff_1');
+  const [stagedFileIds, setStagedFileIds] = useState<Set<string>>(new Set(['diff_1', 'diff_2', 'diff_3', 'diff_4', 'diff_5']));
 
   // Interactive Hybrid Canvas state
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -59,6 +95,12 @@ export const ArtifactCanvasPanel: React.FC<ArtifactCanvasPanelProps> = ({
   }, [selectedArtifactId]);
 
   const selectedArtifact = artifacts.find(a => a.id === selectedArtifactId) || artifacts[0];
+
+  useEffect(() => {
+    if (selectedArtifact) {
+      setScrubVersion(selectedArtifact.version);
+    }
+  }, [selectedArtifactId, selectedArtifact?.version]);
 
   // Draw loop for Interactive Sketchpad
   useEffect(() => {
@@ -522,8 +564,8 @@ export const ArtifactCanvasPanel: React.FC<ArtifactCanvasPanelProps> = ({
         {/* Right Col: Active Artifact Preview & Source */}
         <div className="lg:col-span-2 bg-black/40 border border-white/10 rounded-lg p-4 flex flex-col h-[420px]">
           {/* Toolbar */}
-          <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-3">
-            <div className="flex items-center space-x-2">
+          <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-3 flex-wrap gap-2">
+            <div className="flex items-center space-x-1.5 flex-wrap">
               <button
                 onClick={() => { setActiveTab('SKETCHPAD'); playSoundEffect('click', soundEnabled); }}
                 className={`px-2.5 py-1 rounded text-xs font-mono transition-all ${activeTab === 'SKETCHPAD' ? 'bg-cyan-950 text-cyan-200 border border-cyan-500/50' : 'text-gray-400 hover:text-gray-200'}`}
@@ -541,6 +583,20 @@ export const ArtifactCanvasPanel: React.FC<ArtifactCanvasPanelProps> = ({
                 className={`px-2.5 py-1 rounded text-xs font-mono transition-all ${activeTab === 'SOURCE' ? 'bg-cyan-950 text-cyan-200 border border-cyan-500/50' : 'text-gray-400 hover:text-gray-200'}`}
               >
                 Source Code
+              </button>
+              <button
+                onClick={() => { setActiveTab('DIFF'); playSoundEffect('click', soundEnabled); }}
+                className={`px-2.5 py-1 rounded text-xs font-mono transition-all flex items-center space-x-1 ${activeTab === 'DIFF' ? 'bg-purple-950 text-purple-200 border border-purple-500/50 shadow-[0_0_10px_rgba(168,85,247,0.25)]' : 'text-gray-400 hover:text-gray-200'}`}
+              >
+                <GitCompare className="w-3 h-3 text-purple-400" />
+                <span>Visual Diff</span>
+              </button>
+              <button
+                onClick={() => { setActiveTab('MULTI_DIFF'); playSoundEffect('click', soundEnabled); }}
+                className={`px-2.5 py-1 rounded text-xs font-mono transition-all flex items-center space-x-1 ${activeTab === 'MULTI_DIFF' ? 'bg-indigo-950 text-indigo-200 border border-indigo-500/50 shadow-[0_0_12px_rgba(99,102,241,0.3)] font-bold' : 'text-gray-400 hover:text-gray-200'}`}
+              >
+                <FileText className="w-3 h-3 text-indigo-400" />
+                <span>Multi-File Patch</span>
               </button>
               <button
                 onClick={() => { setActiveTab('CONSOLE'); playSoundEffect('click', soundEnabled); }}
@@ -589,6 +645,56 @@ export const ArtifactCanvasPanel: React.FC<ArtifactCanvasPanelProps> = ({
             </div>
           </div>
 
+          {/* Timeline Version Scrubbing Bar (for SOURCE and DIFF views) */}
+          {selectedArtifact && (activeTab === 'SOURCE' || activeTab === 'DIFF') && (
+            <div className="mb-2.5 p-2 bg-black/60 border border-purple-500/30 rounded flex items-center justify-between text-xs font-mono gap-3">
+              <div className="flex items-center space-x-2 shrink-0">
+                <History className="w-3.5 h-3.5 text-purple-400 animate-pulse" />
+                <span className="text-[11px] text-purple-300 font-bold uppercase">
+                  Version Scrubbing Timeline
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-purple-950 border border-purple-500/40 text-purple-200 text-[10px]">
+                  v{scrubVersion} / v{selectedArtifact.version}
+                </span>
+              </div>
+
+              {/* Version Timeline Slider */}
+              {selectedArtifact.history && selectedArtifact.history.length > 1 ? (
+                <div className="flex-1 flex items-center space-x-2 max-w-xs">
+                  <span className="text-[10px] text-gray-500 font-bold">v1</span>
+                  <input
+                    type="range"
+                    min="1"
+                    max={selectedArtifact.history.length}
+                    value={scrubVersion}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      setScrubVersion(val);
+                      playSoundEffect('click', soundEnabled);
+                    }}
+                    className="w-full accent-purple-400 bg-gray-800 cursor-pointer h-1.5 rounded"
+                  />
+                  <span className="text-[10px] text-purple-300 font-bold">v{selectedArtifact.history.length}</span>
+                </div>
+              ) : (
+                <span className="text-[10px] text-gray-400 italic">Single version snapshot active</span>
+              )}
+
+              {/* Commit info preview */}
+              {selectedArtifact.history && selectedArtifact.history.find(h => h.version === scrubVersion) && (
+                <div className="text-[10px] text-gray-400 truncate max-w-[200px]">
+                  <span className="text-gray-300 font-bold">
+                    {selectedArtifact.history.find(h => h.version === scrubVersion)?.commitMessage || 'Snapshot'}
+                  </span>
+                  {' '}
+                  <span className="text-gray-500">
+                    ({selectedArtifact.history.find(h => h.version === scrubVersion)?.timestamp})
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Content Panel */}
           <div className="flex-1 overflow-y-auto font-mono text-xs min-h-0">
             {activeTab === 'SKETCHPAD' && (
@@ -628,8 +734,244 @@ export const ArtifactCanvasPanel: React.FC<ArtifactCanvasPanelProps> = ({
 
             {activeTab === 'SOURCE' && selectedArtifact && (
               <pre className="p-3 bg-black/60 rounded text-[11px] text-cyan-300 overflow-x-auto h-full">
-                <code>{selectedArtifact.content}</code>
+                <code>
+                  {selectedArtifact.history && selectedArtifact.history.find(h => h.version === scrubVersion)
+                    ? selectedArtifact.history.find(h => h.version === scrubVersion)?.content
+                    : selectedArtifact.content}
+                </code>
               </pre>
+            )}
+            {activeTab === 'DIFF' && selectedArtifact && (
+              <div className="p-3 bg-[#030308] rounded text-[11px] font-mono overflow-x-auto h-full border border-purple-500/20 space-y-1">
+                {(() => {
+                  const historyList = selectedArtifact.history || [];
+                  const oldRecord = historyList.find(h => h.version === Math.max(1, scrubVersion - 1)) || historyList[0];
+                  const currentRecord = historyList.find(h => h.version === scrubVersion) || historyList[historyList.length - 1];
+
+                  const oldContent = oldRecord ? oldRecord.content : '';
+                  const newContent = currentRecord ? currentRecord.content : selectedArtifact.content;
+
+                  const diffLines = computeSimpleDiff(oldContent, newContent);
+                  const additions = diffLines.filter(d => d.type === 'added').length;
+                  const deletions = diffLines.filter(d => d.type === 'removed').length;
+
+                  return (
+                    <div>
+                      {/* Diff Header */}
+                      <div className="mb-3 pb-2 border-b border-white/10 flex items-center justify-between text-[10px] text-gray-400">
+                        <div className="flex items-center space-x-2">
+                          <span className="text-purple-300 font-bold">Comparing:</span>
+                          <span className="bg-red-950/60 text-red-300 px-1.5 py-0.5 rounded border border-red-500/30">
+                            v{oldRecord ? oldRecord.version : 1}
+                          </span>
+                          <span>&rarr;</span>
+                          <span className="bg-emerald-950/60 text-emerald-300 px-1.5 py-0.5 rounded border border-emerald-500/30">
+                            v{currentRecord ? currentRecord.version : scrubVersion}
+                          </span>
+                        </div>
+                        <div className="flex items-center space-x-3">
+                          <span className="text-emerald-400 font-bold">+{additions} lines</span>
+                          <span className="text-red-400 font-bold">-{deletions} lines</span>
+                        </div>
+                      </div>
+
+                      {/* Line-by-line Diff */}
+                      <div className="space-y-0.5 font-mono text-[11px] leading-tight">
+                        {diffLines.map((line, idx) => {
+                          if (line.type === 'added') {
+                            return (
+                              <div key={idx} className="flex items-start bg-emerald-950/40 text-emerald-300 px-2 py-0.5 rounded border-l-2 border-emerald-500">
+                                <span className="w-8 shrink-0 text-[10px] text-emerald-500/70 select-none">{line.lineNumNew}</span>
+                                <span className="w-5 shrink-0 font-bold text-emerald-400 select-none">+</span>
+                                <span className="whitespace-pre-wrap flex-1">{line.text}</span>
+                              </div>
+                            );
+                          } else if (line.type === 'removed') {
+                            return (
+                              <div key={idx} className="flex items-start bg-red-950/40 text-red-300 px-2 py-0.5 rounded border-l-2 border-red-500">
+                                <span className="w-8 shrink-0 text-[10px] text-red-500/70 select-none">{line.lineNumOld}</span>
+                                <span className="w-5 shrink-0 font-bold text-red-400 select-none">-</span>
+                                <span className="whitespace-pre-wrap flex-1">{line.text}</span>
+                              </div>
+                            );
+                          } else {
+                            return (
+                              <div key={idx} className="flex items-start text-gray-400 px-2 py-0.5 hover:bg-white/5">
+                                <span className="w-8 shrink-0 text-[10px] text-gray-600 select-none">{line.lineNumNew}</span>
+                                <span className="w-5 shrink-0 text-gray-600 select-none">&nbsp;</span>
+                                <span className="whitespace-pre-wrap flex-1">{line.text}</span>
+                              </div>
+                            );
+                          }
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            {activeTab === 'MULTI_DIFF' && (
+              <div className="flex flex-col h-full bg-[#030308] rounded border border-indigo-500/20 text-xs font-mono overflow-hidden">
+                {(() => {
+                  const fallbackDiffs = artifacts.find(a => a.workspaceDiffs && a.workspaceDiffs.length > 0)?.workspaceDiffs || [];
+                  const diffs = selectedArtifact?.workspaceDiffs || fallbackDiffs;
+                  const activeFile = diffs.find(d => d.id === selectedDiffFileId) || diffs[0];
+
+                  const toggleStage = (id: string) => {
+                    setStagedFileIds(prev => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id); else next.add(id);
+                      return next;
+                    });
+                    playSoundEffect('click', soundEnabled);
+                  };
+
+                  const stageAll = () => {
+                    setStagedFileIds(new Set(diffs.map(d => d.id)));
+                    playSoundEffect('confirm', soundEnabled);
+                  };
+
+                  const diffLines = activeFile ? computeSimpleDiff(activeFile.oldContent, activeFile.newContent) : [];
+                  const totalAdditions = diffs.reduce((acc, d) => acc + d.additions, 0);
+                  const totalDeletions = diffs.reduce((acc, d) => acc + d.deletions, 0);
+
+                  return (
+                    <div className="flex flex-col h-full">
+                      <div className="p-2.5 bg-indigo-950/40 border-b border-indigo-500/30 flex items-center justify-between text-[11px]">
+                        <div className="flex items-center space-x-2">
+                          <FileText className="w-4 h-4 text-indigo-400" />
+                          <span className="font-bold text-white uppercase">Multi-File Patch Inspector</span>
+                          <span className="px-2 py-0.5 rounded bg-indigo-900/60 border border-indigo-500/40 text-indigo-200 text-[10px]">
+                            {diffs.length} files changed
+                          </span>
+                        </div>
+                        <div className="flex items-center space-x-3 text-[10px]">
+                          <span className="text-emerald-400 font-bold">+{totalAdditions}</span>
+                          <span className="text-rose-400 font-bold">-{totalDeletions}</span>
+                          <span className="text-gray-300 bg-black/60 px-2 py-0.5 rounded border border-white/10 font-mono">
+                            {stagedFileIds.size}/{diffs.length} Staged
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex-1 flex min-h-0 overflow-hidden">
+                        <div className="w-52 border-r border-white/10 bg-black/50 p-2 overflow-y-auto space-y-1 shrink-0">
+                          <div className="text-[10px] text-gray-400 font-bold uppercase px-1 mb-1.5 flex items-center justify-between">
+                            <span>Modified Files</span>
+                            <button onClick={stageAll} className="text-indigo-400 hover:underline text-[9px] lowercase">stage all</button>
+                          </div>
+                          {diffs.map((file) => {
+                            const isSelected = activeFile?.id === file.id;
+                            const isStaged = stagedFileIds.has(file.id);
+                            return (
+                              <div
+                                key={file.id}
+                                onClick={() => { setSelectedDiffFileId(file.id); playSoundEffect('click', soundEnabled); }}
+                                className={`p-1.5 rounded cursor-pointer border transition-all flex items-center justify-between gap-1 text-[10px] ${
+                                  isSelected
+                                    ? 'bg-indigo-950/80 border-indigo-500/60 text-white shadow-[0_0_8px_rgba(99,102,241,0.25)]'
+                                    : 'bg-black/30 border-white/5 hover:border-white/20 text-gray-300'
+                                }`}
+                              >
+                                <div className="flex items-center space-x-1.5 truncate">
+                                  <input
+                                    type="checkbox"
+                                    checked={isStaged}
+                                    onChange={(e) => { e.stopPropagation(); toggleStage(file.id); }}
+                                    className="accent-indigo-500 rounded cursor-pointer"
+                                  />
+                                  <span className="truncate font-mono">{file.filePath}</span>
+                                </div>
+                                <span className={`px-1 py-0.2 rounded text-[8px] font-bold ${
+                                  file.status === 'CREATED' ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/30' :
+                                  file.status === 'DELETED' ? 'bg-rose-950 text-rose-300 border border-rose-500/30' :
+                                  'bg-amber-950 text-amber-300 border border-amber-500/30'
+                                }`}>
+                                  +{file.additions}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex-1 flex flex-col min-w-0 bg-[#05050b] p-3 overflow-y-auto font-mono">
+                          {activeFile ? (
+                            <div className="space-y-3">
+                              <div className="flex items-center justify-between pb-2 border-b border-white/10 text-[11px]">
+                                <div className="flex items-center space-x-2">
+                                  <span className="font-bold text-indigo-300">{activeFile.filePath}</span>
+                                  <span className="text-[10px] text-gray-400">({activeFile.status})</span>
+                                </div>
+                                <div className="flex items-center space-x-2">
+                                  <button
+                                    onClick={() => toggleStage(activeFile.id)}
+                                    className={`px-2.5 py-0.5 rounded text-[10px] font-bold transition-all border ${
+                                      stagedFileIds.has(activeFile.id)
+                                        ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
+                                        : 'bg-gray-900 border-white/20 text-gray-300 hover:text-white'
+                                    }`}
+                                  >
+                                    {stagedFileIds.has(activeFile.id) ? '✓ Staged for Commit' : '+ Stage File'}
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="space-y-0.5 text-[11px] leading-tight">
+                                {diffLines.map((line, idx) => {
+                                  if (line.type === 'added') {
+                                    return (
+                                      <div key={idx} className="flex items-start bg-emerald-950/40 text-emerald-300 px-2 py-0.5 rounded border-l-2 border-emerald-500">
+                                        <span className="w-8 shrink-0 text-[10px] text-emerald-500/70 select-none">{line.lineNumNew}</span>
+                                        <span className="w-5 shrink-0 font-bold text-emerald-400 select-none">+</span>
+                                        <span className="whitespace-pre-wrap flex-1">{line.text}</span>
+                                      </div>
+                                    );
+                                  } else if (line.type === 'removed') {
+                                    return (
+                                      <div key={idx} className="flex items-start bg-rose-950/40 text-rose-300 px-2 py-0.5 rounded border-l-2 border-rose-500">
+                                        <span className="w-8 shrink-0 text-[10px] text-rose-500/70 select-none">{line.lineNumOld}</span>
+                                        <span className="w-5 shrink-0 font-bold text-rose-400 select-none">-</span>
+                                        <span className="whitespace-pre-wrap flex-1">{line.text}</span>
+                                      </div>
+                                    );
+                                  } else {
+                                    return (
+                                      <div key={idx} className="flex items-start text-gray-400 px-2 py-0.5 hover:bg-white/5">
+                                        <span className="w-8 shrink-0 text-[10px] text-gray-600 select-none">{line.lineNumNew}</span>
+                                        <span className="w-5 shrink-0 text-gray-600 select-none">&nbsp;</span>
+                                        <span className="whitespace-pre-wrap flex-1">{line.text}</span>
+                                      </div>
+                                    );
+                                  }
+                                })}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="text-gray-500 text-center py-10">Select a file from the tree sidebar to view multi-file diff.</div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="p-2.5 bg-black/80 border-t border-indigo-500/30 flex items-center justify-between text-xs font-mono">
+                        <span className="text-[10px] text-gray-400">
+                          {stagedFileIds.size > 0 ? `${stagedFileIds.size} files staged for atomic commit.` : 'No files staged.'}
+                        </span>
+                        <button
+                          onClick={() => {
+                            playSoundEffect('confirm', soundEnabled);
+                            alert(`Workspace Patch Applied cleanly! ${stagedFileIds.size} files committed to repository.`);
+                          }}
+                          disabled={stagedFileIds.size === 0}
+                          className="px-3 py-1 rounded bg-indigo-950 hover:bg-indigo-900 border border-indigo-500/50 text-indigo-200 font-bold text-[11px] disabled:opacity-40 transition-all shadow-[0_0_12px_rgba(99,102,241,0.25)]"
+                        >
+                          Approve &amp; Apply Staged Patch ({stagedFileIds.size})
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
             )}
 
             {activeTab === 'CONSOLE' && (
