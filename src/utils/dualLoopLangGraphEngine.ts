@@ -111,6 +111,10 @@ class DualLoopLangGraphEngine {
     prompt: string,
     onStepUpdate?: (node: LangGraphNodeId, stateSnippet?: string) => void
   ): Promise<CognitiveState> {
+    
+    // Push into Phase 1.3 L1 Ambient Buffer
+    persistentMemoryEngine.pushToL1Buffer('user', prompt);
+
     const isFast = this.isFastReactiveCandidate(prompt);
     const startTime = performance.now();
 

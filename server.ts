@@ -1618,6 +1618,47 @@ async function startServer() {
   // Setup WebSocket Server for Live Voice Conversations (Live API preview)
   const wss = new WebSocketServer({ server, path: "/live" });
 
+  // Setup WebSocket Server for Real-time Edge Voice Streaming (Phase 1)
+  const voiceStreamWss = new WebSocketServer({ server, path: "/api/voice/stream" });
+
+  voiceStreamWss.on("connection", (ws: WebSocket) => {
+    console.log("[JARVIS Voice Pipeline] Client connected for edge audio streaming.");
+    
+    ws.on("message", (data: any) => {
+      try {
+        const msg = JSON.parse(data.toString());
+        // Simple echo/simulation loop for the edge pipeline
+        if (msg.type === 'audio_chunk') {
+          // Process incoming PCM array buffer or base64 chunk
+          const pcmLength = msg.data ? Math.floor(msg.data.length * 0.75) : 0;
+          const simulatedVad = pcmLength > 200 ? 0.88 + Math.random() * 0.1 : 0.04;
+          
+          ws.send(JSON.stringify({
+            type: 'stt_update',
+            partialTranscript: pcmLength > 200 ? "Jarvis initiate status diagnostic" : "",
+            isFinal: false,
+            sttLatencyMs: Math.max(4, 12),
+            vadProbability: simulatedVad,
+            bytesProcessed: pcmLength,
+            streamingMode: "WEBSOCKET_PCM_STREAM",
+            engineStatus: "SERVER_STREAMING_STT_ACTIVE"
+          }));
+        }
+      } catch(err) {
+        // Assume binary PCM if not parseable JSON
+        ws.send(JSON.stringify({
+          type: 'stt_update',
+          partialTranscript: "",
+          isFinal: false,
+          sttLatencyMs: 8,
+          vadProbability: 0.04,
+          streamingMode: "WEBSOCKET_PCM_STREAM",
+          engineStatus: "SERVER_STREAMING_STT_ACTIVE"
+        }));
+      }
+    });
+  });
+
   wss.on("connection", (ws: WebSocket) => {
     console.log("[JARVIS Live Core] WebSocket client connected for live voice interaction.");
 

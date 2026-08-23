@@ -148,10 +148,52 @@ class PersistentMemoryEngine {
   private episodicMemories: EpisodicMemoryRecord[] = [];
   private proceduralMemories: ProceduralMemoryRecord[] = [];
   private workingMemory: Record<string, unknown> = {};
+  
+  // Phase 1.3: Ambient Intelligence & Token Compression (L1 Sliding Window)
+  private conversationBuffer: Array<{ id: string, role: string, content: string, timestamp: number }> = [];
+  private readonly MAX_L1_MESSAGES = 12;
 
   constructor() {
     this.loadFromStorage();
     this.initIndexedDb();
+  }
+
+  // --- L1 Conversation Buffer API ---
+  public pushToL1Buffer(role: 'user' | 'assistant' | 'system', content: string) {
+    this.conversationBuffer.push({
+      id: `msg_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      role,
+      content,
+      timestamp: Date.now()
+    });
+
+    // Enforce Token Compression / Sliding Window by consolidating into L2 if overflow
+    if (this.conversationBuffer.length > this.MAX_L1_MESSAGES) {
+      this.compressL1toL2();
+    }
+  }
+
+  public getL1Buffer() {
+    return [...this.conversationBuffer];
+  }
+
+  private compressL1toL2() {
+    // Take the oldest 6 messages to consolidate
+    const messagesToCompress = this.conversationBuffer.splice(0, 6);
+    
+    if (messagesToCompress.length === 0) return;
+
+    const summaryStr = messagesToCompress.map(m => `${m.role.toUpperCase()}: ${m.content}`).join('\n');
+    
+    console.log('[Jarvis Memory] Compressing L1 buffer to L2 semantic store. Consolidating:', messagesToCompress.length, 'messages.');
+
+    this.consolidateSessionMemory(
+      `session_compress_${Date.now()}`,
+      'Consolidated context from L1 conversation overflow',
+      'BACKGROUND_COMPRESSION',
+      `Auto-compressed L1 conversation block: ${summaryStr.slice(0, 80)}...`,
+      ['L1 Overflow', 'Context Maintenance']
+    );
   }
 
   private initIndexedDb() {

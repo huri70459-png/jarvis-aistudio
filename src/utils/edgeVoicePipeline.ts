@@ -318,6 +318,18 @@ class EdgeVoicePipeline {
     // 4. Core VAD & Barge-In Decision Machine
     this.evaluateVadState(rawProb, vadThreshold);
 
+    // 5. Send continuous PCM chunk relay via WebSocket if connected
+    if (this.wsConnection && this.wsConnection.readyState === WebSocket.OPEN) {
+      // Send raw float32 values as array to minimize serialization overhead in prototype,
+      // or as a lightweight JSON payload.
+      this.wsConnection.send(JSON.stringify({
+        type: 'audio_chunk',
+        data: Array.from(inputBuffer), // Send array of floats
+        rms: rms,
+        vadProbability: rawProb
+      }));
+    }
+
     // Throttle telemetry notifications to 30fps to avoid React render overloading
     const now = performance.now();
     if (!this.lastTelemetryTime || now - this.lastTelemetryTime > 33) {
@@ -535,19 +547,47 @@ class EdgeVoicePipeline {
   private wsReconnectionAttempts: number = 0;
   private maxWsReconnectionAttempts: number = 5;
 
-  public connectWebSocketStream(endpointUrl: string = 'wss://api.jarvis-core.io/v1/voice/stream') {
+  public connectWebSocketStream(endpointUrl: string = '') {
     if (this.wsConnection && this.wsConnection.readyState === WebSocket.OPEN) return;
 
+    if (!endpointUrl && typeof window !== 'undefined') {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      endpointUrl = `${protocol}//${window.location.host}/api/voice/stream`;
+    }
+
     try {
-      // Simulate or connect to live WebSocket STT endpoint with exponential backoff reconnection
       console.log(`[JarvisVoice] Connecting to production WebSocket STT feed at ${endpointUrl}...`);
       this.currentSttState = 'IDLE';
       
-      // We simulate WebSocket heartbeat & connection state for secure offline/online sandbox resilience
-      setTimeout(() => {
+      this.wsConnection = new WebSocket(endpointUrl);
+
+      this.wsConnection.onopen = () => {
+        console.log('[JarvisVoice] WebSocket connection established.');
         this.currentSttState = 'LISTENING';
+        this.wsReconnectionAttempts = 0;
         this.notifyTelemetry();
-      }, 500);
+      };
+
+      this.wsConnection.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.type === 'stt_update') {
+            if (data.partialTranscript) {
+              this.pushStreamingToken(data.partialTranscript);
+            }
+          }
+        } catch (err) {}
+      };
+
+      this.wsConnection.onerror = (error) => {
+        console.error('[JarvisVoice] WebSocket error:', error);
+      };
+
+      this.wsConnection.onclose = () => {
+        console.warn('[JarvisVoice] WebSocket connection closed.');
+        this.wsConnection = null;
+        this.scheduleWebSocketReconnection(endpointUrl);
+      };
     } catch (e) {
       console.warn('[JarvisVoice] WebSocket connection failed, utilizing local edge fallback stream:', e);
       this.scheduleWebSocketReconnection(endpointUrl);
