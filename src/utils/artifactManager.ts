@@ -384,6 +384,14 @@ allow {
     this.artifacts = this.artifacts.filter(a => a.id !== id);
     this.notify();
   }
+
+  public restoreArtifactVersion(id: string, version: number) {
+    const item = this.artifacts.find(a => a.id === id);
+    if (!item || !item.history) return;
+    const historical = item.history.find(h => h.version === version);
+    if (!historical) return;
+    this.updateArtifact(id, historical.content, `Restored to version v${version}`);
+  }
 }
 
 export const artifactManager = new ArtifactManager();

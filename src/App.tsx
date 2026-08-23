@@ -26,6 +26,7 @@ import { PersistentMemoryPanel } from './components/PersistentMemoryPanel';
 import { GuardianConsensusPanel } from './components/GuardianConsensusPanel';
 import { WebRtcAudioPanel } from './components/WebRtcAudioPanel';
 import { ArtifactCanvasPanel } from './components/ArtifactCanvasPanel';
+import { DualPaneArtifactWorkspace } from './components/DualPaneArtifactWorkspace';
 import { CursorGravitationAura } from './components/CursorGravitationAura';
 import { EqAcousticModulatorPanel } from './components/EqAcousticModulatorPanel';
 import { WebGpuSlmPanel } from './components/WebGpuSlmPanel';
@@ -2158,6 +2159,8 @@ export default function App() {
                     settings={settings}
                     inputRef={commandInputRef}
                     commandHistory={commandHistory}
+                    cognitiveState={cognitiveState}
+                    onOpenSplitWorkspace={() => setIsSplitViewEnabled(true)}
                     onToggleWakeWord={(enabled) =>
                       handleUpdateSettings({
                         ...settings,
@@ -2177,11 +2180,12 @@ export default function App() {
                 </div>
               </div>
 
-              {/* RIGHT PANE: Artifact Canvas & Code Diffing Panel */}
+              {/* RIGHT PANE (60%): Claude-Style Auto-Trigger Dual-Pane Artifact Workspace */}
               <div className={`${
-                splitRatio === '60-40' ? 'lg:col-span-5' : splitRatio === '40-60' ? 'lg:col-span-7' : ''
-              } bento-card-glass p-1 shadow-2xl sticky top-20`}>
-                <ArtifactCanvasPanel
+                splitRatio === '60-40' ? 'lg:col-span-5' : splitRatio === '40-60' ? 'lg:col-span-7' : 'lg:col-span-6'
+              } bento-card-glass p-1 shadow-2xl sticky top-20 h-[calc(100vh-6rem)]`}>
+                <DualPaneArtifactWorkspace
+                  cognitiveState={cognitiveState}
                   settings={settings}
                   soundEnabled={soundEnabled}
                   onClose={() => setIsSplitViewEnabled(false)}
@@ -2237,6 +2241,8 @@ export default function App() {
                   settings={settings}
                   inputRef={commandInputRef}
                   commandHistory={commandHistory}
+                  cognitiveState={cognitiveState}
+                  onOpenSplitWorkspace={() => setIsSplitViewEnabled(true)}
                   onToggleWakeWord={(enabled) =>
                     handleUpdateSettings({
                       ...settings,

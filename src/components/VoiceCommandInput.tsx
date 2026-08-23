@@ -20,10 +20,11 @@ import {
   ArrowDown,
   X
 } from 'lucide-react';
-import { JarvisSettings, CommandHistoryItem, SecurityTierLevel } from '../types';
+import { JarvisSettings, CommandHistoryItem, SecurityTierLevel, CognitiveState } from '../types';
 import { COLOR_PALETTES } from '../utils/settingsManager';
 import { playSoundEffect } from '../utils/soundEffects';
 import { edgeVoicePipeline } from '../utils/edgeVoicePipeline';
+import { CommandExecutionFeed } from './CommandExecutionFeed';
 
 export interface CommandSuggestion {
   id: string;
@@ -118,6 +119,8 @@ interface VoiceCommandInputProps {
   settings?: JarvisSettings;
   inputRef?: React.RefObject<HTMLInputElement>;
   commandHistory?: CommandHistoryItem[];
+  cognitiveState?: CognitiveState | null;
+  onOpenSplitWorkspace?: () => void;
   onToggleWakeWord?: (enabled: boolean) => void;
 }
 
@@ -129,6 +132,8 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
   settings,
   inputRef,
   commandHistory = [],
+  cognitiveState = null,
+  onOpenSplitWorkspace,
   onToggleWakeWord,
 }) => {
   const [inputText, setInputText] = useState('');
@@ -921,29 +926,16 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
           </button>
         </div>
 
-        {/* Jarvis Chat Response Area */}
-        {lastResponse && (
-          <div
-            className="mt-4 p-3 border rounded-sm relative overflow-hidden"
-            style={{
-              borderColor: `${currentPalette.accentHex}30`,
-              backgroundColor: `${currentPalette.accentHex}08`,
-            }}
-          >
-            <div
-              className="absolute left-0 top-0 bottom-0 w-1"
-              style={{ backgroundColor: currentPalette.accentHex }}
-            />
-            <div className="flex items-start space-x-3">
-              <div className="flex-shrink-0 mt-0.5">
-                <Sparkles className="w-4 h-4" style={{ color: currentPalette.accentHex }} />
-              </div>
-              <div className="flex-1">
-                <p className="text-sm font-sans text-white leading-relaxed">{lastResponse}</p>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* Warp-style Command Execution Feed of Execution Blocks */}
+        <CommandExecutionFeed
+          commandHistory={commandHistory}
+          cognitiveState={cognitiveState}
+          isProcessing={isProcessing}
+          onProcessCommand={onProcessCommand}
+          onOpenSplitWorkspace={onOpenSplitWorkspace}
+          soundEnabled={soundEnabled}
+          accentHex={currentPalette.accentHex}
+        />
       </form>
     </div>
   );
