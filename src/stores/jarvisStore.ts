@@ -51,9 +51,19 @@ interface JarvisStoreState {
   // Initialization & Sync
   initListeners: () => () => void;
 
+  
   // System status flags
   isSystemOnline: boolean;
   toggleSystemOnline: () => void;
+  
+  // Execution Logs for Terminal
+  executionLogs: any[];
+  addExecutionLog: (log: any) => void;
+
+  // Pending Auth for Zero Trust
+  pendingSecurityAuth: any | null;
+  setPendingSecurityAuth: (auth: any | null) => void;
+
   
   // Active Agent Tasks
   activeTasks: AgentTaskRecord[];
@@ -106,8 +116,16 @@ export const useJarvisStore = create<JarvisStoreState>((set, get) => ({
   memoryStats: persistentMemoryEngine.getMemoryStats(),
   dualLoopTelemetry: dualLoopLangGraphEngine.getTelemetry(),
 
+  
   isSystemOnline: true,
   toggleSystemOnline: () => set((state) => ({ isSystemOnline: !state.isSystemOnline })),
+
+  executionLogs: [],
+  addExecutionLog: (log) => set((state) => ({ executionLogs: [...state.executionLogs, log] })),
+
+  pendingSecurityAuth: null,
+  setPendingSecurityAuth: (auth) => set({ pendingSecurityAuth: auth }),
+
 
   ambientGlowMode: 'high',
   toggleAmbientGlowMode: () => set((state) => ({ ambientGlowMode: state.ambientGlowMode === 'high' ? 'dim' : 'high' })),
@@ -189,6 +207,7 @@ export const useJarvisStore = create<JarvisStoreState>((set, get) => ({
     telemetryWs.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
+        
         if (data.type === 'COGNITIVE_STEP') {
            set((state) => ({
              dualLoopTelemetry: {
@@ -220,7 +239,16 @@ export const useJarvisStore = create<JarvisStoreState>((set, get) => ({
                index === 0 ? { ...t, status: 'COMPLETED', progress: 100 } : t
              )
            }));
+        } else if (data.type === 'EXECUTION_LOG') {
+           get().addExecutionLog(data.log);
+        } else if (data.type === 'SECURITY_LOCK') {
+           set({ 
+             isSecurityMeshOpen: true, 
+             pendingSecurityAuth: { authRequestId: data.authRequestId, tool: data.tool, command: data.command, tier: data.tier }
+           });
+           get().addExecutionLog({ timestamp: new Date().toLocaleTimeString(), source: 'SECURITY', message: `AUTH REQUIRED: ${data.tool} requires ${data.tier} clearance.`, type: 'warn' });
         }
+
       } catch(e) {}
     };
 

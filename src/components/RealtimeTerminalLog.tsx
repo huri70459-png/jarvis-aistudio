@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Terminal, Pause, Play, Download, Trash2, Search, ArrowDownCircle, ShieldCheck, Cpu, Send, Volume2 } from 'lucide-react';
 import { CognitiveState } from '../types';
 import { playSoundEffect } from '../utils/soundEffects';
+import { useJarvisStore } from '../stores/jarvisStore';
 
 interface TerminalLogEntry {
   id: string;
@@ -31,6 +32,7 @@ export const RealtimeTerminalLog: React.FC<RealtimeTerminalLogProps> = ({
   const [cliInput, setCliInput] = useState('');
   const [cliHistory, setCliHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
+  const globalExecutionLogs = useJarvisStore(state => state.executionLogs);
 
   // Initialize initial boot logs
   useEffect(() => {
@@ -43,20 +45,17 @@ export const RealtimeTerminalLog: React.FC<RealtimeTerminalLogProps> = ({
     setLogs(bootLogs);
   }, []);
 
-  // Update logs when new cognitive state execution logs arrive
-  useEffect(() => {
-    if (!cognitiveState || isPaused) return;
 
-    const newEntries: TerminalLogEntry[] = cognitiveState.executionLogs.map((log, idx) => ({
+  useEffect(() => {
+    if (isPaused) return;
+    const newEntries = globalExecutionLogs.map((log, idx) => ({
       id: `${Date.now()}-${idx}`,
       timestamp: log.timestamp || new Date().toLocaleTimeString(),
       source: log.source,
       message: log.message,
       type: log.type,
     }));
-
     setLogs((prev) => {
-      // Avoid duplicate entries
       const existingIds = new Set(prev.map((l) => l.message + l.timestamp));
       const filteredNew = newEntries.filter((l) => !existingIds.has(l.message + l.timestamp));
       if (filteredNew.length > 0 && soundEnabled) {
@@ -64,7 +63,8 @@ export const RealtimeTerminalLog: React.FC<RealtimeTerminalLogProps> = ({
       }
       return [...prev, ...filteredNew];
     });
-  }, [cognitiveState, isPaused, soundEnabled]);
+  }, [globalExecutionLogs, isPaused, soundEnabled]);
+
 
   // Periodic Heartbeat Signals generator
   useEffect(() => {

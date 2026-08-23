@@ -6,7 +6,7 @@ import { securityPinManager, StoredPinInfo } from '../utils/securityPinManager';
 
 interface SecurityMeshModalProps {
   state: CognitiveState;
-  onAuthorize: () => void;
+  onAuthorize: (pin: string) => void;
   onDeny: () => void;
   soundEnabled?: boolean;
 }
@@ -42,7 +42,7 @@ export const SecurityMeshModal: React.FC<SecurityMeshModalProps> = ({
 
   const handleAdminAuth = async () => {
     if (!isTier3) {
-      onAuthorize();
+      onAuthorize("0000");
       return;
     }
 
@@ -53,7 +53,7 @@ export const SecurityMeshModal: React.FC<SecurityMeshModalProps> = ({
       const isValid = await securityPinManager.verifyPin(pinInput);
       if (isValid) {
         playSoundEffect('confirm', soundEnabled);
-        onAuthorize();
+        onAuthorize(pinInput);
       } else {
         setPinError(true);
         playSoundEffect('unauthorized_access', soundEnabled);

@@ -1368,72 +1368,36 @@ export default function App() {
   };
 
   // Security Modal Confirmation Handlers
-  const handleAuthorizeAction = () => {
-    if (!cognitiveState) return;
-
-    playSoundEffect('confirm', soundEnabled);
-    
-    // Clear any pending 'unauthorized_access' alerts as authorization is now confirmed
-    setAlertLogs(prev => prev.filter(log => log.title !== 'Admin Authentication Required'));
-
-    const updatedState: CognitiveState = {
-      ...cognitiveState,
-      currentNode: 'EXECUTION',
-      securityStatus: {
-        ...cognitiveState.securityStatus,
-        requiresConfirmation: false,
-      },
-      taskQueue: cognitiveState.taskQueue.map((t) => ({
-        ...t,
-        status: 'completed',
-        output: 'Authorization granted by user. Step executed successfully in sandbox.',
-      })),
-      executionLogs: [
-        ...cognitiveState.executionLogs,
-        {
-          timestamp: new Date().toLocaleTimeString(),
-          source: 'SECURITY',
-          message: 'Human-in-the-Loop Voice/PIN authorization granted. Step executed in sandbox.',
-          type: 'success',
-        },
-      ],
-      finalSpeechResponse: 'Authorization confirmed, sir. Executing command now.',
-    };
-
-    setCognitiveState(updatedState);
-    speakText('Authorization confirmed, sir. Executing command now.');
+  
+  const handleAuthorizeAction = (pin: string) => {
+    if (pendingSecurityAuth) {
+      fetch('/api/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'AUTH_RESPONSE', authRequestId: pendingSecurityAuth.authRequestId, pin: pin || "0000" })
+      }).catch(e => {
+        // Fallback if we want to send via WS:
+        const ws = new WebSocket(`ws://${window.location.host}/api/telemetry`);
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', authRequestId: pendingSecurityAuth.authRequestId, pin: pin || "0000" }));
+          ws.close();
+        };
+      });
+      setSecurityMeshOpen(false);
+      setPendingSecurityAuth(null);
+    }
   };
 
   const handleDenyAction = () => {
-    if (!cognitiveState) return;
-
-    triggerAudibleAlert('unauthorized_access', 'Authorization Denied / Aborted', 'Operation aborted by user or security policy gate.', 'CRITICAL');
-
-    const updatedState: CognitiveState = {
-      ...cognitiveState,
-      currentNode: 'VERIFICATION_FEEDBACK',
-      securityStatus: {
-        ...cognitiveState.securityStatus,
-        requiresConfirmation: false,
-      },
-      taskQueue: cognitiveState.taskQueue.map((t) => ({
-        ...t,
-        status: t.status === 'awaiting_confirmation' ? 'blocked' : t.status,
-      })),
-      executionLogs: [
-        ...cognitiveState.executionLogs,
-        {
-          timestamp: new Date().toLocaleTimeString(),
-          source: 'SECURITY',
-          message: 'Authorization denied by user. Operation aborted.',
-          type: 'error',
-        },
-      ],
-      finalSpeechResponse: 'Understood, sir. Operation aborted.',
-    };
-
-    setCognitiveState(updatedState);
-    speakText('Understood, sir. Operation aborted.');
+    if (pendingSecurityAuth) {
+      const ws = new WebSocket(`ws://${window.location.host}/api/telemetry`);
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', authRequestId: pendingSecurityAuth.authRequestId, pin: "REJECTED" }));
+        ws.close();
+      };
+      setSecurityMeshOpen(false);
+      setPendingSecurityAuth(null);
+    }
   };
 
   // Emergency Halt Kill-Switch

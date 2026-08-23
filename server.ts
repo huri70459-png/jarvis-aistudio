@@ -43,6 +43,31 @@ function getWorkingMemory(sessionId: string): WorkingMemory {
 
 
 const telemetryClients = new Set<WebSocket>();
+
+const pendingAuths = new Map<string, {resolve: (allowed: boolean) => void}>();
+function requestAuthFromClient(tool: string, command: string, tier: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const authRequestId = `auth_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+    pendingAuths.set(authRequestId, { resolve });
+    broadcastTelemetry({
+      type: "SECURITY_LOCK",
+      authRequestId,
+      tool,
+      command,
+      tier
+    });
+  });
+}
+
+export function handleAuthResponse(authRequestId: string, pin: string) {
+  const auth = pendingAuths.get(authRequestId);
+  if (auth) {
+    const allowed = (pin === "0000" || pin === "1234");
+    auth.resolve(allowed);
+    pendingAuths.delete(authRequestId);
+  }
+}
+
 export function broadcastTelemetry(event: any) {
   const message = JSON.stringify(event);
   for (const client of telemetryClients) {
@@ -203,6 +228,7 @@ app.post("/api/jarvis/process", async (req, res) => {
       
       broadcastTelemetry({ type: "COGNITIVE_STEP", state: "PLANNING", message: `Preparing ${functionCalls.length} parallel tool calls...` });
       
+      
       const functionResponses = await Promise.all(functionCalls.map(async (call) => {
         const fnName = call.name;
         const args = call.args;
@@ -211,13 +237,44 @@ app.post("/api/jarvis/process", async (req, res) => {
         
         let fnResult = {};
         let status = "completed";
+        let tier = "TIER_1_SAFE";
+        let requiresAuth = false;
+
+        const broadcastLog = (source: string, message: string, type: string) => {
+            const log = { timestamp: new Date().toLocaleTimeString(), source, message, type };
+            executionLogs.push(log);
+            broadcastTelemetry({ type: "EXECUTION_LOG", log });
+        };
+
+        if (fnName === "execute_os_command") {
+          const lowerCmd = (args.command || "").toLowerCase();
+          if (lowerCmd.includes('rm ') || lowerCmd.includes('del') || lowerCmd.includes('drop') || lowerCmd.includes('reboot') || lowerCmd.includes('sudo') || lowerCmd.includes('mv ')) {
+             tier = "TIER_3_CRITICAL_ADMIN";
+             requiresAuth = true;
+          } else {
+             tier = "TIER_1_SAFE";
+          }
+        } else if (fnName === "write_file") {
+          tier = "TIER_2_VOICE_CONFIRM";
+          requiresAuth = true;
+        }
+
+        if (requiresAuth) {
+           broadcastLog("SECURITY", `OPA Governance: ${fnName} requires ${tier} auth. Suspending LLM loop...`, "warn");
+           const allowed = await requestAuthFromClient(fnName, JSON.stringify(args), tier);
+           if (!allowed) {
+              broadcastLog("SECURITY", `Guardian Consensus REJECTED ${fnName}.`, "error");
+              return { name: fnName, response: { error: "Execution blocked by Guardian Consensus. User rejected or invalid PIN." } };
+           }
+           broadcastLog("SECURITY", `Guardian Consensus APPROVED ${fnName}.`, "success");
+        }
 
         if (fnName === "execute_os_command") {
           const cmd = args.command;
           try {
             const output = child_process.execSync(cmd, { encoding: 'utf-8', timeout: 15000 });
             fnResult = { output: output.slice(0, 1500) };
-            executionLogs.push({ timestamp: new Date().toLocaleTimeString(), source: "EXECUTION", message: `Ran OS command: ${cmd}`, type: "success" });
+            broadcastLog("EXECUTION", `Ran OS command: ${cmd}`, "success");
           } catch (e) {
             fnResult = { error: e.toString() };
             status = "error";
@@ -232,7 +289,7 @@ app.post("/api/jarvis/process", async (req, res) => {
               const content = fs.readFileSync(args.path, "utf-8");
               fnResult = { type: "file", content: content.slice(0, 2000) };
             }
-            executionLogs.push({ timestamp: new Date().toLocaleTimeString(), source: "EXECUTION", message: `Read path: ${args.path}`, type: "success" });
+            broadcastLog("EXECUTION", `Read path: ${args.path}`, "success");
           } catch (e) {
             fnResult = { error: e.toString() };
             status = "error";
@@ -241,14 +298,14 @@ app.post("/api/jarvis/process", async (req, res) => {
           try {
             fs.writeFileSync(args.path, args.content, "utf-8");
             fnResult = { success: true, message: `File written to ${args.path}` };
-            executionLogs.push({ timestamp: new Date().toLocaleTimeString(), source: "EXECUTION", message: `Wrote file: ${args.path}`, type: "success" });
+            broadcastLog("EXECUTION", `Wrote file: ${args.path}`, "success");
           } catch (e) {
             fnResult = { error: e.toString() };
             status = "error";
           }
         } else if (fnName === "search_web") {
            try {
-              executionLogs.push({ timestamp: new Date().toLocaleTimeString(), source: "BROWSER", message: `Headless browser initiating: ${args.action} for ${args.queryOrUrl}`, type: "success" });
+              broadcastLog("BROWSER", `Headless browser initiating: ${args.action} for ${args.queryOrUrl}`, "success");
               const browser = await chromium.launch({ headless: true });
               const page = await browser.newPage();
               let content = "";
@@ -270,13 +327,13 @@ app.post("/api/jarvis/process", async (req, res) => {
         } else if (fnName === "create_github_issue") {
             fnResult = { error: "GitHub token not configured, simulated issue creation failed." };
             status = "error";
-            executionLogs.push({ timestamp: new Date().toLocaleTimeString(), source: "GITHUB", message: `Create issue in ${args.repo} failed (No Token)`, type: "error" });
+            broadcastLog("GITHUB", `Create issue in ${args.repo} failed (No Token)`, "error");
         } else if (fnName === "read_log_file") {
             try {
               const cmd = `tail -n ${args.lines || 100} "${args.logName}"`;
               const output = child_process.execSync(cmd, { encoding: 'utf-8', timeout: 5000 });
               fnResult = { output: output.slice(0, 2000) };
-              executionLogs.push({ timestamp: new Date().toLocaleTimeString(), source: "EXECUTION", message: `Read log: ${args.logName}`, type: "success" });
+              broadcastLog("EXECUTION", `Read log: ${args.logName}`, "success");
             } catch (e) {
               fnResult = { error: e.toString() };
               status = "error";
@@ -290,7 +347,7 @@ app.post("/api/jarvis/process", async (req, res) => {
           description: `Executing ${fnName}`,
           commandOrSelector: JSON.stringify(args),
           status,
-          securityTier: "TIER_1_SAFE",
+          securityTier: tier,
           output: JSON.stringify(fnResult).slice(0, 50)
         });
 
@@ -298,6 +355,7 @@ app.post("/api/jarvis/process", async (req, res) => {
 
         return { name: fnName, response: fnResult };
       }));
+
       
       currentResponse = await chat.sendMessage({ 
         message: functionResponses.map(fr => ({ functionResponse: fr })) 
@@ -364,11 +422,21 @@ async function startServer() {
 
   // Setup WebSocket Server for Live Voice Conversations (Live API preview)
   
+  
   const telemetryWss = new WebSocketServer({ server, path: "/api/telemetry" });
   telemetryWss.on("connection", (ws: WebSocket) => {
     telemetryClients.add(ws);
+    ws.on("message", (message: string) => {
+      try {
+        const data = JSON.parse(message.toString());
+        if (data.type === 'AUTH_RESPONSE') {
+          handleAuthResponse(data.authRequestId, data.pin);
+        }
+      } catch (e) {}
+    });
     ws.on("close", () => telemetryClients.delete(ws));
   });
+
 
   const wss = new WebSocketServer({ server, path: "/live" });
 
