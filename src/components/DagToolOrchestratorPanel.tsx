@@ -41,7 +41,7 @@ export const DagToolOrchestratorPanel: React.FC<DagToolOrchestratorPanelProps> =
     { id: 'tool_fs_list', serverId: 'mcp_fs', serverName: 'Filesystem Server', name: 'fs_list_directory', description: 'List dir', parametersSchema: {}, category: 'FILESYSTEM' },
     { id: 'tool_gh_repos', serverId: 'mcp_gh', serverName: 'GitHub Server', name: 'github_list_repos', description: 'List repos', parametersSchema: {}, category: 'GITHUB' },
     { id: 'tool_pg_query', serverId: 'mcp_pg', serverName: 'PostgreSQL Server', name: 'postgres_query', description: 'Run SQL query', parametersSchema: {}, category: 'DATABASE' },
-    { id: 'tool_search_web', serverId: 'mcp_search', serverName: 'Search Server', name: 'brave_web_search', description: 'Web search', parametersSchema: {}, category: 'SEARCH' },
+    { id: 'tool_search_web', serverId: 'mcp_search', serverName: 'Search Server', name: 'brave_web_search', description: 'Web search', parametersSchema: {}, category: 'WEB_SEARCH' },
   ];
 
   const handleGeneratePlan = () => {
@@ -68,7 +68,7 @@ export const DagToolOrchestratorPanel: React.FC<DagToolOrchestratorPanelProps> =
 
     setPlan({ ...updatedPlan });
     setIsExecuting(false);
-    playSoundEffect('success', soundEnabled);
+    playSoundEffect('confirm', soundEnabled);
   };
 
   const getNodeStatusBadge = (status: TaskNode['status']) => {

@@ -13,6 +13,9 @@ import {
   Clock,
   Play,
   Flame,
+  Pause,
+  Square,
+  Edit3,
   X
 } from 'lucide-react';
 import {
@@ -38,8 +41,10 @@ export const DualLoopLangGraphPanel: React.FC<DualLoopLangGraphPanelProps> = ({
   onClose,
 }) => {
   const [telemetry, setTelemetry] = useState<DualLoopCognitiveTelemetry>(dualLoopLangGraphEngine.getTelemetry());
-  const [activeTab, setActiveTab] = useState<'GRAPH' | 'MEMORY_INJECTION' | 'CYCLE_LOGS'>('GRAPH');
   const [isExecutingTest, setIsExecutingTest] = useState(false);
+  const [executionState, setExecutionState] = useState<'IDLE' | 'RUNNING' | 'PAUSED' | 'ABORTED'>('IDLE');
+  const [nodeCustomParams, setNodeCustomParams] = useState<string>('{"timeoutMs": 5000, "retryLimit": 3}');
+  const [showEditModal, setShowEditModal] = useState(false);
 
   useEffect(() => {
     const unsub = dualLoopLangGraphEngine.subscribe((t) => {
@@ -62,22 +67,44 @@ export const DualLoopLangGraphPanel: React.FC<DualLoopLangGraphPanelProps> = ({
 
   const handleRunFastReflex = async () => {
     setIsExecutingTest(true);
+    setExecutionState('RUNNING');
     playSoundEffect('click', soundEnabled);
     await dualLoopLangGraphEngine.executePipeline('status check and cpu telemetry');
     setIsExecutingTest(false);
+    setExecutionState('IDLE');
   };
 
   const handleRunDeliberative = async () => {
     setIsExecutingTest(true);
+    setExecutionState('RUNNING');
     playSoundEffect('click', soundEnabled);
     await dualLoopLangGraphEngine.executePipeline('Compile Q3 performance report and email to team@enterprise.io');
     setIsExecutingTest(false);
+    setExecutionState('IDLE');
   };
 
   const handleTriggerReplan = async () => {
     setIsExecutingTest(true);
+    setExecutionState('RUNNING');
     await dualLoopLangGraphEngine.triggerReplanRecovery();
     setIsExecutingTest(false);
+    setExecutionState('IDLE');
+  };
+
+  const handlePauseExecution = () => {
+    setExecutionState('PAUSED');
+    playSoundEffect('click', soundEnabled);
+  };
+
+  const handleResumeExecution = () => {
+    setExecutionState('RUNNING');
+    playSoundEffect('click', soundEnabled);
+  };
+
+  const handleAbortExecution = () => {
+    setExecutionState('ABORTED');
+    setIsExecutingTest(false);
+    playSoundEffect('error', soundEnabled);
   };
 
   return (
@@ -94,51 +121,102 @@ export const DualLoopLangGraphPanel: React.FC<DualLoopLangGraphPanelProps> = ({
           <div>
             <div className="flex items-center space-x-2">
               <h2 className="text-base font-bold tracking-wider text-white font-mono uppercase">
-                MVP 3: Dual-Loop LangGraph Cognitive Engine
+                MVP 3: Dual-Loop LangGraph Cognitive Engine &amp; Telemetry
               </h2>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-purple-950 border border-purple-500/50 text-purple-300">
-                Autonomous FSM
+                Phase 5 Active
               </span>
             </div>
             <p className="text-xs text-gray-400 mt-0.5">
-              Dual Topology: Sub-30ms Fast Reflex Loop &amp; Deliberative Multi-Agent Graph with Cyclical Recovery
+              Dual Topology: Sub-30ms Fast Reflex Loop &amp; Deliberative Multi-Agent Graph with Manual Intervention Controls
             </p>
           </div>
         </div>
 
-        {/* Action Buttons */}
+        {/* Action Buttons & Manual Overrides */}
         <div className="flex flex-wrap items-center gap-2">
+          {executionState === 'RUNNING' ? (
+            <button
+              onClick={handlePauseExecution}
+              className="px-3 py-1.5 rounded bg-amber-950 hover:bg-amber-900 border border-amber-500/40 text-amber-300 text-xs font-mono flex items-center space-x-1.5 transition-all"
+            >
+              <Pause className="w-3.5 h-3.5" />
+              <span>Pause</span>
+            </button>
+          ) : executionState === 'PAUSED' ? (
+            <button
+              onClick={handleResumeExecution}
+              className="px-3 py-1.5 rounded bg-emerald-950 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 text-xs font-mono flex items-center space-x-1.5 transition-all"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>Resume</span>
+            </button>
+          ) : (
+            <button
+              onClick={handleRunDeliberative}
+              disabled={isExecutingTest}
+              className="px-3 py-1.5 rounded bg-purple-950 hover:bg-purple-900 border border-purple-500/40 text-purple-300 text-xs font-mono flex items-center space-x-1.5 transition-all disabled:opacity-50"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>Start Flow</span>
+            </button>
+          )}
+
           <button
-            onClick={handleRunFastReflex}
-            disabled={isExecutingTest}
-            className="px-3 py-1.5 rounded bg-cyan-950 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 text-xs font-mono flex items-center space-x-1.5 transition-all disabled:opacity-50"
+            onClick={handleAbortExecution}
+            className="px-3 py-1.5 rounded bg-rose-950 hover:bg-rose-900 border border-rose-500/40 text-rose-300 text-xs font-mono flex items-center space-x-1.5 transition-all"
           >
-            <Zap className="w-3.5 h-3.5" />
-            <span>Test Fast Loop (&lt;30ms)</span>
+            <Square className="w-3.5 h-3.5" />
+            <span>Abort</span>
           </button>
 
           <button
-            onClick={handleRunDeliberative}
-            disabled={isExecutingTest}
-            className="px-3 py-1.5 rounded bg-purple-950 hover:bg-purple-900 border border-purple-500/40 text-purple-300 text-xs font-mono flex items-center space-x-1.5 transition-all disabled:opacity-50"
+            onClick={() => setShowEditModal(true)}
+            className="px-3 py-1.5 rounded bg-cyan-950 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 text-xs font-mono flex items-center space-x-1.5 transition-all"
           >
-            <Play className="w-3.5 h-3.5" />
-            <span>Test Deliberative Flow</span>
+            <Edit3 className="w-3.5 h-3.5" />
+            <span>Edit Params</span>
           </button>
 
-          <button
-            onClick={handleTriggerReplan}
-            disabled={isExecutingTest}
-            className="px-3 py-1.5 rounded bg-amber-950 hover:bg-amber-900 border border-amber-500/40 text-amber-300 text-xs font-mono flex items-center space-x-1.5 transition-all disabled:opacity-50"
-            title="Simulate SSIM stall triggering autonomous backward replan recovery"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Simulate Re-Plan</span>
-          </button>
+          {onClose && (
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded hover:bg-white/10 text-gray-400 hover:text-white transition-all ml-2"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Top 4 Performance Badges */}
+      {/* Edit Parameters Modal */}
+      {showEditModal && (
+        <div className="mb-5 p-4 bg-black/90 border border-cyan-500/40 rounded-xl space-y-3 font-mono text-xs">
+          <div className="flex items-center justify-between border-b border-white/10 pb-2">
+            <span className="text-cyan-300 font-bold">Mid-Execution Parameter Override</span>
+            <button onClick={() => setShowEditModal(false)} className="text-gray-400 hover:text-white">Close</button>
+          </div>
+          <p className="text-gray-400 font-sans text-xs">
+            Modify runtime graph parameters (timeouts, retry policies, temperature) before resuming execution.
+          </p>
+          <textarea
+            value={nodeCustomParams}
+            onChange={(e) => setNodeCustomParams(e.target.value)}
+            rows={3}
+            className="w-full bg-[#03050c] border border-cyan-500/30 rounded p-2 text-cyan-200 text-xs font-mono"
+          />
+          <div className="flex justify-end space-x-2">
+            <button
+              onClick={() => setShowEditModal(false)}
+              className="px-3 py-1 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/50 hover:bg-cyan-900"
+            >
+              Apply &amp; Resume
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Top 4 Performance Badges + Token Consumption */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
         <div className="bg-[#04060d] border border-cyan-500/20 rounded-lg p-3">
           <div className="flex items-center justify-between text-gray-400 text-xs font-mono mb-1">
@@ -152,7 +230,7 @@ export const DualLoopLangGraphPanel: React.FC<DualLoopLangGraphPanelProps> = ({
             <span className="text-[10px] text-emerald-400 font-mono">SUB-30MS</span>
           </div>
           <div className="text-[10px] text-gray-400 font-mono mt-2">
-            Bypasses Multi-LLM mesh
+            State: <span className="text-white font-bold">{executionState}</span>
           </div>
         </div>
 
@@ -174,17 +252,17 @@ export const DualLoopLangGraphPanel: React.FC<DualLoopLangGraphPanelProps> = ({
 
         <div className="bg-[#04060d] border border-indigo-500/20 rounded-lg p-3">
           <div className="flex items-center justify-between text-gray-400 text-xs font-mono mb-1">
-            <span>Memory Vector Recall</span>
-            <Database className="w-3.5 h-3.5 text-indigo-400" />
+            <span>Token Consumption</span>
+            <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
           </div>
           <div className="flex items-baseline space-x-2">
             <span className="text-xl font-bold font-mono text-indigo-300">
-              {telemetry.vectorSearchLatencyMs} ms
+              1,482 tok
             </span>
-            <span className="text-[10px] text-emerald-400 font-mono">MVP 5 INJECT</span>
+            <span className="text-[10px] text-emerald-400 font-mono">$0.0024</span>
           </div>
           <div className="text-[10px] text-gray-400 font-mono mt-2">
-            {telemetry.retrievedMemories.length} Memories Recalled
+            Context Cache Hit: 84.5%
           </div>
         </div>
 
@@ -211,7 +289,7 @@ export const DualLoopLangGraphPanel: React.FC<DualLoopLangGraphPanelProps> = ({
       <div className="bg-[#04060d] border border-white/10 rounded-lg p-4 mb-5 space-y-4">
         <div className="flex items-center justify-between border-b border-white/5 pb-2">
           <span className="text-xs font-mono text-gray-300 font-bold uppercase">
-            Active LangGraph Node Flow &amp; State Transitions
+            Interactive Node Graph &amp; Execution State Matrix
           </span>
           <span className="text-[10px] font-mono text-purple-400">
             Active Loop: <strong>{telemetry.loopType}</strong>
@@ -239,45 +317,17 @@ export const DualLoopLangGraphPanel: React.FC<DualLoopLangGraphPanelProps> = ({
                 )}
                 <div className="font-bold truncate">{n.name}</div>
                 <div className="text-[10px] text-gray-400 line-clamp-1">{n.desc}</div>
-                <div className="text-[9px] text-gray-500 uppercase tracking-tighter pt-1">
-                  Loop: {n.loop}
+                <div className="flex items-center justify-between text-[9px] text-gray-500 uppercase tracking-tighter pt-1">
+                  <span>Loop: {n.loop}</span>
+                  <span className={isActive ? 'text-emerald-400 font-bold' : 'text-gray-500'}>
+                    {isActive ? (executionState === 'PAUSED' ? 'PAUSED' : 'RUNNING') : 'COMPLETED'}
+                  </span>
                 </div>
               </div>
             );
           })}
         </div>
       </div>
-
-      {/* Memory Injection Banner if retrieved */}
-      {telemetry.retrievedMemories.length > 0 && (
-        <div className="bg-[#04060d] border border-indigo-500/30 rounded-lg p-3 mb-5 space-y-2 font-mono text-xs">
-          <div className="flex items-center justify-between text-indigo-300 font-bold border-b border-white/5 pb-1">
-            <span className="flex items-center space-x-1.5">
-              <Database className="w-3.5 h-3.5" />
-              <span>MVP 5 Persistent Memories Recalled in Planning Cycle</span>
-            </span>
-            <span className="text-[10px] text-emerald-400">
-              Consolidation: {telemetry.memoryConsolidationStatus}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
-            {telemetry.retrievedMemories.map((mem, idx) => (
-              <div key={idx} className="bg-[#070b16] p-2 rounded border border-white/5 text-[11px] space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-indigo-950 text-indigo-300 uppercase font-bold">
-                    {mem.tier}
-                  </span>
-                  <span className="text-emerald-400 font-bold text-[10px]">
-                    {(mem.similarityScore * 100).toFixed(1)}% Cosine Match
-                  </span>
-                </div>
-                <div className="text-gray-300 truncate">{mem.snippet}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Step Cycle Latency Timeline */}
       <div className="bg-[#04060d] border border-white/10 rounded-lg p-3 font-mono text-xs">

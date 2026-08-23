@@ -7,6 +7,7 @@
  */
 
 import { McpTool } from '../types';
+import { opaGovernanceEngine } from './opaGovernanceEngine';
 
 export type TaskNodeStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'retrying';
 
@@ -295,6 +296,12 @@ export async function runDagExecution(
           try {
             // Interpolate arguments with previous outputs
             const resolvedArgs = interpolateArguments(node.inputArguments, completedNodes);
+
+            // Phase 4: Route DAG execution through OPA Rego policy evaluation
+            const opaEval = opaGovernanceEngine.evaluateActionPolicy(node.toolId, resolvedArgs);
+            if (!opaEval.allowed) {
+              throw new Error(`OPA Governance Violation: ${opaEval.reason} (Tier: ${opaEval.tier})`);
+            }
 
             // Simulate tool latency and execution outcome (with 95% success rate or mock output)
             await new Promise(resolve => setTimeout(resolve, 400 + Math.random() * 600));
