@@ -1,11 +1,28 @@
-<div align="center">
+# Project J.A.R.V.I.S. Command Core & Autonomous Agent
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+J.A.R.V.I.S. (Just A Rather Very Intelligent System) is an enterprise-grade, voice-activated AI administrative suite designed for high-fidelity tactical data management and autonomous command execution.
 
-  <h1>Built with AI Studio</h2>
+## 🚀 Core Mission
+To provide a seamless, secure, and highly intelligent interface between complex cloud-based reasoning and local tactical execution.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## 🛠️ System Components
+- **Command Core**: The primary natural language processing engine (Ollama/Gemini) for intent recognition.
+- **Advanced Toolbox**: A modular administrative suite including:
+  - **Tactical Capture Engine (Snipping Tool)**: Semantic parsing of visual intelligence.
+  - **Memorandum Board (Sticky Notes)**: Local-first persistence for rapid thought capture.
+  - **Remote Desktop Simulator**: A virtualized environment for safe command execution.
+- **Security Mesh**: A multi-tier authentication system (PIN-based) and OPA-governed execution gates.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## 📂 Documentation Suite
+For detailed guides, please refer to the following:
+- [Feature Specifications](./docs/FEATURES.md)
+- [User How-To Guide](./docs/HOW_TO_GUIDE.md)
+- [Commands & Troubleshooting](./docs/COMMANDS_TROUBLESHOOTING.md)
 
-</div>
+---
+
+## ⚡ Quick Start
+1. **Initialize J.A.R.V.I.S.**: Click the "Execute" button or use `Alt + T` to open the Toolbox.
+2. **Deploy Capture**: Press `Ctrl + Shift + S` to intercept visual data.
+3. **Voice Command**: Click the microphone icon or hold `Space` to speak to J.A.R.V.I.S.
+4. **Authorize**: Use the Security PIN (Default: `0000`) for Tier 3 Admin operations.

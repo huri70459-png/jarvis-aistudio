@@ -1,0 +1,6 @@
+{
+  "name": "Project J.A.R.V.I.S. Architecture & Command Core",
+  "description": "Enterprise-grade technical blueprint and interactive simulation suite for building a voice-activated autonomous AI agent.",
+  "requestFramePermissions": ["microphone", "display-capture"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
