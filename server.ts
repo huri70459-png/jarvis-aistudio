@@ -348,7 +348,7 @@ app.post("/api/jarvis/process", async (req, res) => {
           commandOrSelector: JSON.stringify(args),
           status,
           securityTier: tier,
-          output: JSON.stringify(fnResult).slice(0, 50)
+          output: JSON.stringify(fnResult)
         });
 
         broadcastTelemetry({ type: "TOOL_RESULT", tool: fnName, result: fnResult });
