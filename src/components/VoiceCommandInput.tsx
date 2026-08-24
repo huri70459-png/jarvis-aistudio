@@ -18,7 +18,17 @@ import {
   CornerDownLeft,
   ArrowUp,
   ArrowDown,
-  X
+  X,
+  Database,
+  Lock,
+  Compass,
+  Code,
+  SquareTerminal,
+  TerminalSquare,
+  CpuIcon,
+  Sliders,
+  Scale,
+  Clock
 } from 'lucide-react';
 import { JarvisSettings, CommandHistoryItem, SecurityTierLevel, CognitiveState } from '../types';
 import { COLOR_PALETTES } from '../utils/settingsManager';
@@ -37,6 +47,18 @@ export interface CommandSuggestion {
 }
 
 const COMMON_SYSTEM_COMMANDS: Array<Omit<CommandSuggestion, 'id' | 'source'>> = [
+  {
+    command: '/result',
+    description: 'Launch developer platform comparison: Warp vs. Claude vs. Codex vs J.A.R.V.I.S.',
+    category: 'SYSTEM',
+    tier: 'TIER_1_SAFE',
+  },
+  {
+    command: '/compare',
+    description: 'Display interactive multi-tab benchmarking matrix with live simulation weights',
+    category: 'SYSTEM',
+    tier: 'TIER_1_SAFE',
+  },
   {
     command: 'Jarvis, run fast system diagnostics',
     description: 'Runs low-latency health check across CPU, memory, & microkernel nodes',
@@ -117,7 +139,7 @@ interface VoiceCommandInputProps {
   onListeningStatusChange?: (isListening: boolean) => void;
   lastResponse?: string;
   settings?: JarvisSettings;
-  inputRef?: React.RefObject<HTMLInputElement>;
+  inputRef?: React.RefObject<HTMLTextAreaElement>; // Updated to textarea ref
   commandHistory?: CommandHistoryItem[];
   cognitiveState?: CognitiveState | null;
   onOpenSplitWorkspace?: () => void;
@@ -141,6 +163,9 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
   const [speechSupported, setSpeechSupported] = useState(true);
   const [speechTranscript, setSpeechTranscript] = useState('');
   
+  // HUD mode selections
+  const [hudMode, setHudMode] = useState<'CHAT' | 'TERMINAL' | 'AGENT' | 'SECURITY'>('CHAT');
+
   // Wake Word States
   const [wakeWordStatus, setWakeWordStatus] = useState<'IDLE' | 'LISTENING' | 'TRIGGERED'>('IDLE');
   const [wakeWordToast, setWakeWordToast] = useState<{ active: boolean; message: string }>({
@@ -153,7 +178,7 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
   const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState<number>(-1);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const internalInputRef = useRef<HTMLInputElement>(null);
+  const internalInputRef = useRef<HTMLTextAreaElement>(null);
   const resolvedInputRef = inputRef || internalInputRef;
 
   const recognitionRef = useRef<any>(null);
@@ -165,19 +190,41 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
   const isWakeWordEnabled = settings?.voice?.wakeWordEnabled ?? true;
   const soundEnabled = settings?.startup?.soundEffectsEnabled ?? true;
 
+  // Auto-expand textarea behavior
+  useEffect(() => {
+    if (resolvedInputRef.current) {
+      resolvedInputRef.current.style.height = 'auto';
+      resolvedInputRef.current.style.height = `${Math.min(resolvedInputRef.current.scrollHeight, 240)}px`;
+    }
+  }, [inputText, resolvedInputRef]);
+
+  // Compute dynamic estimated telemetry metrics
+  const estimatedTokens = useMemo(() => {
+    const chars = inputText.trim().length;
+    if (chars === 0) return 0;
+    return Math.round(chars * 0.28 + 4);
+  }, [inputText]);
+
+  const estimatedLatencySec = useMemo(() => {
+    if (!inputText.trim()) return 0;
+    let base = 1.0;
+    if (hudMode === 'TERMINAL') base = 2.2;
+    if (hudMode === 'AGENT') base = 3.6;
+    if (hudMode === 'SECURITY') base = 1.6;
+    return Number((base + (inputText.length / 150) * 0.3).toFixed(1));
+  }, [inputText, hudMode]);
+
   // Compile full list of suggestion items (User History + Presets)
   const allSuggestions = useMemo<CommandSuggestion[]>(() => {
     const list: CommandSuggestion[] = [];
     const seenCommands = new Set<string>();
 
-    // Sort history items so favorites and highly scored items appear first
     const sortedHistory = [...commandHistory].sort((a, b) => {
       if (a.isFavorite && !b.isFavorite) return -1;
       if (!a.isFavorite && b.isFavorite) return 1;
       return 0;
     });
 
-    // Add unique commands from user history first
     sortedHistory.forEach((hist, idx) => {
       const trimmed = hist.command.trim();
       if (trimmed && !seenCommands.has(trimmed.toLowerCase())) {
@@ -194,7 +241,6 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
       }
     });
 
-    // Add curated system commands
     COMMON_SYSTEM_COMMANDS.forEach((cmd, idx) => {
       if (!seenCommands.has(cmd.command.toLowerCase())) {
         seenCommands.add(cmd.command.toLowerCase());
@@ -212,11 +258,9 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
     return list;
   }, [commandHistory]);
 
-  // Filtered suggestions based on user input text
   const filteredSuggestions = useMemo<CommandSuggestion[]>(() => {
     const query = inputText.trim().toLowerCase();
     if (!query) {
-      // If input is empty, return top 6 (history items first, then top system presets)
       return allSuggestions.slice(0, 6);
     }
     return allSuggestions
@@ -288,7 +332,7 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
     }
   }, [onListeningStatusChange]);
 
-  // Wake Word Detection Listener Setup ("Jarvis", "Hey Jarvis", "OK Jarvis")
+  // Wake Word Detection Listener Setup ("Jarvis")
   useEffect(() => {
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
@@ -303,7 +347,6 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
       return;
     }
 
-    // Do not run background wake-word listener if active command listening or processing is underway
     if (isListening || isProcessing) {
       return;
     }
@@ -325,13 +368,11 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
         }
 
         const trimmedHeard = fullHeard.trim().toLowerCase();
-
-        // Check for keyword 'jarvis' or 'hey jarvis' or 'ok jarvis'
         const wakeMatch = trimmedHeard.match(/(?:hey\s+|ok\s+|hi\s+)?jarvis[\s,:\.!]*(.*)/i);
+        
         if (wakeMatch) {
           const trailingCommand = wakeMatch[1]?.trim();
 
-          // Trigger wake word alert
           playSoundEffect('wake_word_trigger', soundEnabled);
           setWakeWordStatus('TRIGGERED');
           setWakeWordToast({
@@ -341,7 +382,6 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
               : `✨ Wake Word "JARVIS" Detected: At your service, sir.`,
           });
 
-          // Clear previous toast timeout
           if (wakeWordTimeoutRef.current) clearTimeout(wakeWordTimeoutRef.current);
           wakeWordTimeoutRef.current = setTimeout(() => {
             setWakeWordToast({ active: false, message: '' });
@@ -349,7 +389,6 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
           }, 3500);
 
           if (trailingCommand && trailingCommand.length > 2) {
-            // User spoke the full command in one phrase (e.g. "Jarvis run system diagnostics")
             const formattedCommand = `Jarvis, ${trailingCommand}`;
             setInputText(formattedCommand);
             setIsSuggestionsOpen(false);
@@ -358,13 +397,11 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
             } catch (_) {}
             onProcessCommand(formattedCommand);
           } else {
-            // User just said "Jarvis" -> activate command input & focus
             setInputText('Jarvis, ');
             resolvedInputRef.current?.focus();
             setIsSuggestionsOpen(true);
             try {
               wakeRecognizer.stop();
-              // Trigger active listening session
               recognitionRef.current?.start();
             } catch (_) {}
           }
@@ -372,7 +409,6 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
       };
 
       wakeRecognizer.onerror = (err: any) => {
-        // Continuous auto-restart on benign speech errors
         if (err.error !== 'aborted') {
           setTimeout(() => {
             if (isWakeWordEnabled && !isListening && !isProcessing) {
@@ -385,7 +421,6 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
       };
 
       wakeRecognizer.onend = () => {
-        // Automatically keep wake-word loop running in background
         if (isWakeWordEnabled && !isListening && !isProcessing) {
           setTimeout(() => {
             try {
@@ -421,7 +456,6 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
     } else {
       setSpeechTranscript('');
       try {
-        // Stop wake recognizer temporarily while active listening runs
         if (wakeWordRecognitionRef.current) {
           try {
             wakeWordRecognitionRef.current.stop();
@@ -434,7 +468,6 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
     }
   };
 
-  // 1. Synchronize microphone capture based on active listening or wake word status
   useEffect(() => {
     if (isVoiceEnabled && (isListening || isWakeWordEnabled)) {
       edgeVoicePipeline.startMicrophoneCapture();
@@ -446,17 +479,12 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
     };
   }, [isVoiceEnabled, isListening, isWakeWordEnabled]);
 
-  // 2. Subscribe to Edge Voice Pipeline barge-in triggers for zero-latency duplex response
   useEffect(() => {
-    const unsubBargeIn = edgeVoicePipeline.onBargeIn((latencyMs, reason) => {
-      // Instantly clear the transcript input buffers
+    const unsubBargeIn = edgeVoicePipeline.onBargeIn(() => {
       setInputText('');
       setSpeechTranscript('');
-      
-      // Auto-focus input for hands-free command entry
       resolvedInputRef.current?.focus();
       
-      // Start active speech recognition recording immediately on barge-in
       if (!isListening && speechSupported && isVoiceEnabled) {
         try {
           if (wakeWordRecognitionRef.current) {
@@ -474,20 +502,18 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
     };
   }, [isListening, speechSupported, isVoiceEnabled, resolvedInputRef]);
 
-  // 3. Listen to turn completion (silence detection) to auto-submit long voice queries
   useEffect(() => {
     const unsubTelemetry = edgeVoicePipeline.subscribeTelemetry((telemetry) => {
       if (telemetry.sttState === 'TURN_COMPLETED' && isListening) {
         const currentText = resolvedInputRef.current?.value || '';
-        if (currentText.trim().length > 6) { // Only auto-submit if it is a substantial word/phrase
+        if (currentText.trim().length > 6) {
           setTimeout(() => {
-            // Confirm the user is indeed silent and no active computation is blocking
             if (!edgeVoicePipeline.getSpeechActive() && !isProcessing) {
               try {
                 recognitionRef.current?.stop();
               } catch (_) {}
-                setIsSuggestionsOpen(false);
-                onProcessCommand(currentText.trim());
+              setIsSuggestionsOpen(false);
+              onProcessCommand(currentText.trim());
             }
           }, 250);
         }
@@ -508,7 +534,7 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
   };
 
   const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+    e?.preventDefault();
     if (!inputText.trim() || isProcessing) return;
     if (isListening) {
       recognitionRef.current?.stop();
@@ -522,6 +548,13 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
     setIsSuggestionsOpen(false);
     setSelectedSuggestionIndex(-1);
     playSoundEffect('click', soundEnabled);
+    
+    // Auto sync mode based on suggestion categories
+    if (suggestion.category === 'SECURITY') setHudMode('SECURITY');
+    else if (suggestion.category === 'AUTOMATION') setHudMode('AGENT');
+    else if (suggestion.category === 'SYSTEM') setHudMode('TERMINAL');
+    else setHudMode('CHAT');
+
     if (autoExecute) {
       if (isListening) {
         recognitionRef.current?.stop();
@@ -532,8 +565,7 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
     }
   };
 
-  // Keyboard navigation inside input & autocomplete
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (!isSuggestionsOpen || filteredSuggestions.length === 0) {
       if (e.key === 'ArrowDown') {
         setIsSuggestionsOpen(true);
@@ -561,10 +593,14 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
         e.preventDefault();
         handleSelectSuggestion(filteredSuggestions[0], false);
       }
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' && !e.shiftKey) {
       if (selectedSuggestionIndex >= 0 && selectedSuggestionIndex < filteredSuggestions.length) {
         e.preventDefault();
         handleSelectSuggestion(filteredSuggestions[selectedSuggestionIndex], true);
+      } else {
+        // Submit directly if nothing selected
+        e.preventDefault();
+        handleSubmit(e);
       }
     } else if (e.key === 'Escape') {
       setIsSuggestionsOpen(false);
@@ -573,13 +609,13 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
     }
   };
 
-  const handlePreset = (presetText: string) => {
+  const handlePreset = (presetText: string, mode: 'CHAT' | 'TERMINAL' | 'AGENT' | 'SECURITY') => {
+    setHudMode(mode);
     setInputText(presetText);
     setIsSuggestionsOpen(false);
     onProcessCommand(presetText);
   };
 
-  // Helper to highlight matching text in suggestion
   const renderHighlightedText = (text: string, query: string) => {
     if (!query) return <span>{text}</span>;
     const parts = text.split(new RegExp(`(${query})`, 'gi'));
@@ -589,7 +625,7 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
           part.toLowerCase() === query.toLowerCase() ? (
             <span
               key={i}
-              className="font-bold underline decoration-cyan-400"
+              className="font-bold underline"
               style={{ color: currentPalette.accentHex }}
             >
               {part}
@@ -602,25 +638,45 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
     );
   };
 
+  // Switch dynamic styling colors based on current Hud Mode
+  const getHudAccentClass = () => {
+    switch (hudMode) {
+      case 'TERMINAL': return 'border-amber-500/40 focus-within:border-amber-400 focus-within:ring-amber-400/35';
+      case 'AGENT': return 'border-purple-500/40 focus-within:border-purple-400 focus-within:ring-purple-400/35';
+      case 'SECURITY': return 'border-emerald-500/40 focus-within:border-emerald-400 focus-within:ring-emerald-400/35';
+      default: return 'border-cyan-500/40 focus-within:border-cyan-400 focus-within:ring-cyan-400/35';
+    }
+  };
+
+  const getHudIndicatorColor = () => {
+    switch (hudMode) {
+      case 'TERMINAL': return '#f59e0b';
+      case 'AGENT': return '#a855f7';
+      case 'SECURITY': return '#10b981';
+      default: return currentPalette.accentHex;
+    }
+  };
+
   return (
-    <div className="bg-[#0a0a0f] border border-white/5 rounded-sm p-4 shadow-2xl relative">
-      {/* Wake Word Detection Notification Toast Banner */}
+    <div className="bg-[#05060b]/95 border border-white/5 rounded-lg p-5 shadow-2xl relative transition-all duration-300">
+      
+      {/* Wake Word Toast Notification */}
       {wakeWordToast.active && (
         <div
-          className="mb-3 px-3 py-2 rounded-sm border flex items-center justify-between animate-pulse transition-all"
+          className="mb-4 px-3.5 py-2.5 rounded border flex items-center justify-between animate-pulse transition-all shadow-md"
           style={{
-            backgroundColor: `${currentPalette.accentHex}15`,
-            borderColor: currentPalette.accentHex,
+            backgroundColor: `${getHudIndicatorColor()}12`,
+            borderColor: getHudIndicatorColor(),
           }}
         >
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-2.5">
             <span
               className="w-2 h-2 rounded-full animate-ping"
-              style={{ backgroundColor: currentPalette.accentHex }}
+              style={{ backgroundColor: getHudIndicatorColor() }}
             />
             <span
               className="text-xs font-mono font-bold tracking-wider"
-              style={{ color: currentPalette.accentHex }}
+              style={{ color: getHudIndicatorColor() }}
             >
               {wakeWordToast.message}
             </span>
@@ -629,183 +685,214 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
             onClick={() => setWakeWordToast({ active: false, message: '' })}
             className="text-gray-400 hover:text-white"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="flex flex-col space-y-3 relative">
-        {/* Header Stream Bar & Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center space-x-2">
-            <span
-              className="w-1.5 h-1.5 rounded-full animate-ping"
-              style={{ backgroundColor: currentPalette.accentHex }}
-            />
-            <span
-              className="text-xs font-mono uppercase tracking-widest font-semibold"
-              style={{ color: currentPalette.accentHex }}
+      <form onSubmit={handleSubmit} className="flex flex-col space-y-4 relative">
+        
+        {/* Row 1: Mode Switcher Selector Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-black/45 p-1 rounded-md border border-white/5">
+          <div className="flex items-center space-x-1 font-mono text-xs">
+            <span className="text-gray-500 px-2 font-semibold">HUD MODE:</span>
+            
+            <button
+              type="button"
+              onClick={() => { setHudMode('CHAT'); playSoundEffect('click', soundEnabled); }}
+              className={`px-3 py-1.5 rounded transition-all flex items-center space-x-1.5 font-bold ${
+                hudMode === 'CHAT' ? 'bg-cyan-950/60 text-cyan-300 border border-cyan-500/40 shadow-sm' : 'text-gray-400 hover:text-white'
+              }`}
             >
-              01 Voice &amp; Natural Language Stream (
-              {settings?.voice?.sttEngine === 'deepgram'
-                ? 'Deepgram Nova-2'
-                : settings?.voice?.sttEngine === 'whisper_local'
-                ? 'Whisper.cpp Local'
-                : 'Edge STT'}
-              )
-            </span>
+              <Zap className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Chat &amp; NLU</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setHudMode('TERMINAL'); playSoundEffect('click', soundEnabled); }}
+              className={`px-3 py-1.5 rounded transition-all flex items-center space-x-1.5 font-bold ${
+                hudMode === 'TERMINAL' ? 'bg-amber-950/60 text-amber-300 border border-amber-500/40 shadow-sm' : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <Terminal className="w-3.5 h-3.5 text-amber-400" />
+              <span>Shell Console</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setHudMode('AGENT'); playSoundEffect('click', soundEnabled); }}
+              className={`px-3 py-1.5 rounded transition-all flex items-center space-x-1.5 font-bold ${
+                hudMode === 'AGENT' ? 'bg-purple-950/60 text-purple-300 border border-purple-500/40 shadow-sm' : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <Compass className="w-3.5 h-3.5 text-purple-400" />
+              <span>Web Browser</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setHudMode('SECURITY'); playSoundEffect('click', soundEnabled); }}
+              className={`px-3 py-1.5 rounded transition-all flex items-center space-x-1.5 font-bold ${
+                hudMode === 'SECURITY' ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-500/40 shadow-sm' : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <Lock className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Identity Sec</span>
+            </button>
           </div>
 
-          <div className="flex items-center space-x-2">
-            {/* Wake Word Keyword Listener Pill Button */}
+          <div className="flex items-center space-x-2 shrink-0 pr-1">
+            {/* Wake Word Selector pill */}
             {speechSupported && isVoiceEnabled && (
               <button
                 type="button"
                 onClick={handleToggleWakeWord}
-                className={`flex items-center space-x-1.5 px-2 py-0.5 rounded text-[10px] font-mono transition-all border ${
+                className={`flex items-center space-x-1.5 px-2.5 py-1 rounded text-[10px] font-mono transition-all border ${
                   isWakeWordEnabled
-                    ? 'bg-cyan-950/40 text-cyan-300 border-cyan-500/40 hover:bg-cyan-900/50'
+                    ? 'bg-cyan-950/40 text-cyan-300 border-cyan-500/30 hover:bg-cyan-900/40'
                     : 'bg-white/5 text-gray-400 border-white/10 hover:text-gray-200'
                 }`}
-                title={
-                  isWakeWordEnabled
-                    ? 'Wake Word Listener Active: Say "Jarvis" to trigger commands automatically'
-                    : 'Click to enable Wake Word detection ("Jarvis")'
-                }
+                title={isWakeWordEnabled ? 'Wake word active' : 'Wake word off'}
               >
-                {isWakeWordEnabled ? (
-                  <>
-                    <Ear className="w-3 h-3 text-cyan-400 animate-pulse" />
-                    <span>Wake Word: "Jarvis" [ON]</span>
-                  </>
-                ) : (
-                  <>
-                    <EarOff className="w-3 h-3 text-gray-500" />
-                    <span>Wake Word [OFF]</span>
-                  </>
-                )}
+                <Ear className={`w-3 h-3 ${isWakeWordEnabled ? 'text-cyan-400 animate-pulse' : 'text-gray-500'}`} />
+                <span>Wake: "Jarvis"</span>
               </button>
-            )}
-
-            {isListening ? (
-              <div className="flex items-center space-x-1 font-mono text-[11px] text-emerald-400 animate-pulse">
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                <span>LISTENING STREAM ACTIVE...</span>
-              </div>
-            ) : !isVoiceEnabled ? (
-              <span className="text-[10px] font-mono text-amber-400 bg-amber-950/40 border border-amber-500/30 px-2 py-0.5 rounded">
-                Voice Input Disabled in Settings
-              </span>
-            ) : (
-              <span className="text-[10px] font-mono text-gray-400 hidden sm:inline">
-                Hotkey:{' '}
-                <kbd className="px-1 py-0.5 bg-[#050508] border border-white/10 rounded text-cyan-300">
-                  {settings?.hotkeys?.pushToTalk || 'Space'}
-                </kbd>{' '}
-                to speak,{' '}
-                <kbd className="px-1 py-0.5 bg-[#050508] border border-white/10 rounded text-cyan-300">
-                  {settings?.hotkeys?.focusCommandInput || 'Ctrl+K'}
-                </kbd>{' '}
-                to type
-              </span>
             )}
           </div>
         </div>
 
-        {/* Input bar with Autocomplete anchor */}
-        <div className="relative flex items-center">
-          <input
-            ref={resolvedInputRef}
-            type="text"
-            value={inputText}
-            onChange={(e) => {
-              setInputText(e.target.value);
-              setIsSuggestionsOpen(true);
-              setSelectedSuggestionIndex(-1);
-            }}
-            onFocus={() => setIsSuggestionsOpen(true)}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              isWakeWordEnabled
-                ? 'Say "Jarvis..." or type: "Jarvis, run fast system diagnostics"...'
-                : 'Say or type: "Jarvis, send the weekly report to the team"...'
-            }
-            disabled={isProcessing}
-            className="w-full bg-[#050508] border border-cyan-500/30 focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/40 rounded-sm pl-10 pr-24 py-3 text-sm text-white placeholder-gray-500 font-sans transition-all outline-none"
-          />
-          <div className="absolute left-3 text-cyan-500">
-            <Command className="w-4 h-4 opacity-70" />
+        {/* Row 2: Prompt Input Area and Auto-expanding Textarea with active mode wrapper styles */}
+        <div className={`relative flex flex-col rounded border bg-[#030407] transition-all duration-300 ring-offset-0 focus-within:ring-2 focus-within:ring-offset-0 ${getHudAccentClass()}`}>
+          
+          {/* Top telemetry panel inside editor */}
+          <div className="px-3.5 py-2 border-b border-white/5 flex items-center justify-between text-[10px] font-mono text-gray-400 select-none">
+            <div className="flex items-center space-x-1.5">
+              {hudMode === 'TERMINAL' && <span className="text-amber-400 font-bold">jarvis@stark-mesh:~$</span>}
+              {hudMode === 'CHAT' && <span className="text-cyan-400 font-bold">perception-chat@microkernel:</span>}
+              {hudMode === 'AGENT' && <span className="text-purple-400 font-bold">playwright-agent@navigator:</span>}
+              {hudMode === 'SECURITY' && <span className="text-emerald-400 font-bold">zero-trust@identity-gate:</span>}
+              <span className="text-gray-500">interactive prompt box</span>
+            </div>
+            
+            {/* Live Token & Latency Estimates */}
+            <div className="flex items-center space-x-3 text-[9.5px] text-gray-500">
+              {estimatedTokens > 0 && (
+                <>
+                  <span className="flex items-center space-x-1">
+                    <Sliders className="w-3 h-3 text-cyan-500/70" />
+                    <span>Est. Tokens: <strong className="text-gray-300">{estimatedTokens}</strong></span>
+                  </span>
+                  <span className="flex items-center space-x-1">
+                    <Clock className="w-3 h-3 text-cyan-500/70" />
+                    <span>Est. Latency: <strong className="text-gray-300">{estimatedLatencySec}s</strong></span>
+                  </span>
+                </>
+              )}
+            </div>
           </div>
 
-          <div className="absolute right-2 flex items-center space-x-1.5">
-            {/* Mic Button */}
-            {speechSupported && isVoiceEnabled && (
+          <div className="flex items-start">
+            {/* Terminal Input prompt prefix decoration */}
+            {hudMode === 'TERMINAL' && (
+              <span className="text-amber-500 font-bold font-mono pl-3 pt-3.5 text-sm select-none">$</span>
+            )}
+            
+            <textarea
+              ref={resolvedInputRef}
+              value={inputText}
+              onChange={(e) => {
+                setInputText(e.target.value);
+                setIsSuggestionsOpen(true);
+                setSelectedSuggestionIndex(-1);
+              }}
+              onFocus={() => setIsSuggestionsOpen(true)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                hudMode === 'TERMINAL'
+                  ? 'Enter direct bash / shell terminal command, e.g. ls -la /workspace'
+                  : hudMode === 'AGENT'
+                  ? 'Enter Playwright automation target URL or action query...'
+                  : hudMode === 'SECURITY'
+                  ? 'Initiate identity attestation checks, cryptographic hashes audit...'
+                  : 'Say "Jarvis..." or type: "Jarvis, run system diagnostics"...'
+              }
+              rows={1}
+              disabled={isProcessing}
+              className="w-full bg-transparent resize-none pl-3.5 pr-24 py-3.5 text-sm text-white placeholder-gray-500 font-sans outline-none focus:ring-0 focus:outline-none leading-relaxed"
+            />
+          </div>
+
+          {/* Prompt Buttons Footer inside Input frame */}
+          <div className="px-3 py-2 border-t border-white/5 flex items-center justify-between bg-white/[0.01]">
+            <div className="flex items-center space-x-2 text-[11px] text-gray-500 font-mono">
+              {isListening ? (
+                <div className="flex items-center space-x-1.5 text-emerald-400 animate-pulse font-bold">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]" />
+                  <span>MIC FEEDING...</span>
+                </div>
+              ) : (
+                <span>
+                  <kbd className="px-1 py-0.5 bg-[#000]/60 border border-white/10 rounded text-cyan-400 text-[10px]">Enter</kbd> execute · <kbd className="px-1 py-0.5 bg-[#000]/60 border border-white/10 rounded text-cyan-400 text-[10px]">Shift+Enter</kbd> newline
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center space-x-2">
+              {/* Mic Capture Toggle */}
+              {speechSupported && isVoiceEnabled && (
+                <button
+                  type="button"
+                  onClick={toggleListening}
+                  disabled={isProcessing}
+                  className={`p-1.5 rounded transition-all border ${
+                    isListening
+                      ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.8)] animate-bounce'
+                      : 'bg-[#050508] border-white/10 hover:bg-white/10 text-gray-400 hover:text-white'
+                  }`}
+                  title={isListening ? 'Stop manual listening' : 'Start mic speech capture'}
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
+              )}
+
+              {/* Execution Submission Button */}
               <button
                 type="button"
-                onClick={toggleListening}
-                disabled={isProcessing}
-                className={`p-2 rounded transition-all ${
-                  isListening
-                    ? 'bg-emerald-500 text-slate-950 animate-bounce shadow-[0_0_12px_rgba(16,185,129,0.8)]'
-                    : 'bg-white/5 hover:bg-white/10 text-cyan-400 border border-cyan-500/30'
-                }`}
-                title={
-                  isListening
-                    ? 'Click to Stop Speech Capture'
-                    : `Click to Speak via Microphone (${settings?.hotkeys?.pushToTalk || 'Space'})`
-                }
+                onClick={handleSubmit}
+                disabled={isProcessing || !inputText.trim()}
+                className="px-3.5 py-1.5 disabled:opacity-40 text-slate-950 font-extrabold rounded text-xs flex items-center space-x-1.5 shadow-md transition-all cursor-pointer font-sans"
+                style={{
+                  backgroundColor: getHudIndicatorColor(),
+                }}
               >
-                {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                <Send className="w-3.5 h-3.5" />
+                <span>Execute</span>
               </button>
-            )}
-
-            {/* Submit Button */}
-            <button
-              type="submit"
-              disabled={isProcessing || !inputText.trim()}
-              className="px-3.5 py-2 disabled:opacity-40 text-slate-950 font-bold rounded-sm text-xs flex items-center space-x-1 transition-all shadow-[0_0_10px_rgba(34,211,238,0.3)]"
-              style={{
-                backgroundColor: currentPalette.accentHex,
-              }}
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Execute</span>
-            </button>
+            </div>
           </div>
 
-          {/* Autocomplete / Command Suggestion Dropdown Box */}
+          {/* Autocomplete dropdown list */}
           {isSuggestionsOpen && filteredSuggestions.length > 0 && (
             <div
               ref={dropdownRef}
-              className="absolute left-0 right-0 top-full mt-1 bg-[#07070c] border border-cyan-500/30 rounded-sm shadow-2xl z-50 overflow-hidden backdrop-blur-md"
+              className="absolute left-0 right-0 top-full mt-1 bg-[#06070b] border rounded shadow-2xl z-50 overflow-hidden backdrop-blur-xl"
               style={{
-                boxShadow: `0 10px 30px rgba(0,0,0,0.8), 0 0 15px ${currentPalette.accentHex}20`,
+                borderColor: `${getHudIndicatorColor()}40`,
+                boxShadow: `0 10px 35px rgba(0,0,0,0.95), 0 0 15px ${getHudIndicatorColor()}15`,
               }}
             >
-              <div className="px-3 py-1.5 bg-white/5 border-b border-white/10 flex items-center justify-between text-[10px] font-mono text-gray-400">
+              <div className="px-4 py-2 bg-white/5 border-b border-white/10 flex items-center justify-between text-[10px] font-mono text-gray-400 select-none">
                 <span className="flex items-center space-x-1.5">
                   <Sparkles className="w-3 h-3 text-cyan-400" />
-                  <span>
-                    {inputText.trim() ? 'COMMAND AUTOCOMPLETE & PRESETS' : 'RECENT & RECOMMENDED COMMANDS'}
-                  </span>
+                  <span className="font-bold tracking-wider">COMMAND AUTOCOMPLETE COGNITIVE DICTIONARY</span>
                 </span>
-                <span className="text-gray-500 hidden sm:inline">
-                  <kbd className="px-1 py-0.2 bg-black/50 border border-white/10 rounded text-gray-300">
-                    ↑↓
-                  </kbd>{' '}
-                  Navigate ·{' '}
-                  <kbd className="px-1 py-0.2 bg-black/50 border border-white/10 rounded text-gray-300">
-                    Tab
-                  </kbd>{' '}
-                  Fill ·{' '}
-                  <kbd className="px-1 py-0.2 bg-black/50 border border-white/10 rounded text-gray-300">
-                    Enter
-                  </kbd>{' '}
-                  Execute
+                <span className="text-gray-500">
+                  <kbd className="px-1 py-0.2 bg-black border border-white/15 rounded text-gray-300">Tab</kbd> fill · <kbd className="px-1 py-0.2 bg-black border border-white/15 rounded text-gray-300">Enter</kbd> execute
                 </span>
               </div>
 
-              <div className="max-h-64 overflow-y-auto divide-y divide-white/5">
+              <div className="max-h-60 overflow-y-auto divide-y divide-white/5">
                 {filteredSuggestions.map((item, index) => {
                   const isSelected = index === selectedSuggestionIndex;
                   return (
@@ -813,18 +900,18 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
                       key={item.id}
                       onClick={() => handleSelectSuggestion(item, true)}
                       onMouseEnter={() => setSelectedSuggestionIndex(index)}
-                      className={`px-3 py-2.5 cursor-pointer flex items-center justify-between transition-colors group ${
+                      className={`px-4 py-2.5 cursor-pointer flex items-center justify-between transition-all group ${
                         isSelected
-                          ? 'bg-cyan-950/40 text-white'
-                          : 'hover:bg-white/5 text-gray-300'
+                          ? 'bg-white/[0.04] text-white'
+                          : 'text-gray-300'
                       }`}
                       style={{
                         borderLeft: isSelected
-                          ? `3px solid ${currentPalette.accentHex}`
-                          : '3px solid transparent',
+                          ? `3.5px solid ${getHudIndicatorColor()}`
+                          : '3.5px solid transparent',
                       }}
                     >
-                      <div className="flex items-start space-x-2.5 flex-1 min-w-0 pr-2">
+                      <div className="flex items-start space-x-3 flex-1 min-w-0 pr-2">
                         <div className="mt-0.5 text-gray-400 flex-shrink-0">
                           {item.category === 'HISTORY' ? (
                             <History className="w-3.5 h-3.5 text-amber-400" />
@@ -843,32 +930,28 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
                           <div className="text-xs font-mono text-gray-200 group-hover:text-white truncate">
                             {renderHighlightedText(item.command, inputText.trim())}
                           </div>
-                          <div className="text-[11px] text-gray-400 truncate">
+                          <div className="text-[11px] text-gray-400 mt-0.5 truncate">
                             {item.description}
                           </div>
                         </div>
                       </div>
 
-                      <div className="flex items-center space-x-2 flex-shrink-0">
+                      <div className="flex items-center space-x-2.5 flex-shrink-0">
                         {item.category === 'HISTORY' && (
                           <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-950/40 border border-amber-500/30 text-amber-300">
                             HISTORY
                           </span>
                         )}
                         <span
-                          className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                          className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${
                             item.tier === 'TIER_1_SAFE'
-                              ? 'bg-emerald-950/40 text-emerald-300 border border-emerald-500/30'
+                              ? 'bg-emerald-950/40 text-emerald-300 border-emerald-500/30'
                               : item.tier === 'TIER_2_VOICE_CONFIRM'
-                              ? 'bg-amber-950/40 text-amber-300 border border-amber-500/30'
-                              : 'bg-rose-950/40 text-rose-300 border border-rose-500/30'
+                              ? 'bg-amber-950/40 text-amber-300 border-amber-500/30'
+                              : 'bg-rose-950/40 text-rose-300 border-rose-500/30'
                           }`}
                         >
-                          {item.tier === 'TIER_1_SAFE'
-                            ? 'TIER 1'
-                            : item.tier === 'TIER_2_VOICE_CONFIRM'
-                            ? 'TIER 2'
-                            : 'TIER 3'}
+                          {item.tier === 'TIER_1_SAFE' ? 'TIER 1' : item.tier === 'TIER_2_VOICE_CONFIRM' ? 'TIER 2' : 'TIER 3'}
                         </span>
                         <button
                           type="button"
@@ -877,7 +960,7 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
                             handleSelectSuggestion(item, false);
                           }}
                           className="opacity-0 group-hover:opacity-100 p-1 text-gray-400 hover:text-cyan-300 transition-opacity"
-                          title="Fill into input without executing (Tab)"
+                          title="Fill query"
                         >
                           <CornerDownLeft className="w-3 h-3" />
                         </button>
@@ -891,36 +974,36 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
         </div>
 
         {/* Quick Presets Buttons Bar */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+        <div className="flex flex-wrap items-center gap-2 pt-1">
           <span className="text-[11px] font-mono text-gray-500 flex items-center space-x-1 mr-1">
-            <Sparkles className="w-3 h-3 text-cyan-500" />
-            <span>Sample Prompts:</span>
+            <Sparkles className="w-3 h-3 text-cyan-500 animate-pulse" />
+            <span>Preset Commands:</span>
           </span>
           <button
             type="button"
-            onClick={() => handlePreset('Jarvis, send the weekly report to the team.')}
-            className="text-[11px] bg-[#050508] hover:bg-cyan-950/40 border border-white/5 hover:border-cyan-500/40 text-gray-300 hover:text-cyan-300 px-2.5 py-1 rounded-sm transition-all font-mono"
+            onClick={() => handlePreset('Jarvis, send the weekly report to the team.', 'SECURITY')}
+            className="text-[11px] bg-[#050508]/80 hover:bg-cyan-950/40 border border-white/5 hover:border-cyan-500/40 text-gray-300 hover:text-cyan-300 px-3 py-1 rounded transition-all font-mono"
           >
             📧 Send Weekly Report (Tier 2 Voice Confirm)
           </button>
           <button
             type="button"
-            onClick={() => handlePreset('Jarvis, open Chrome and search quantum AI research papers.')}
-            className="text-[11px] bg-[#050508] hover:bg-cyan-950/40 border border-white/5 hover:border-cyan-500/40 text-gray-300 hover:text-cyan-300 px-2.5 py-1 rounded-sm transition-all font-mono"
+            onClick={() => handlePreset('Jarvis, open Chrome and search quantum AI research papers.', 'AGENT')}
+            className="text-[11px] bg-[#050508]/80 hover:bg-purple-950/40 border border-white/5 hover:border-purple-500/40 text-gray-300 hover:text-purple-300 px-3 py-1 rounded transition-all font-mono"
           >
-            🌐 Web Search &amp; Playwright (Tier 1 Safe)
+            🌐 Browser Search &amp; Playwright (Tier 1 Safe)
           </button>
           <button
             type="button"
-            onClick={() => handlePreset('Jarvis, run system diagnostics and check server memory.')}
-            className="text-[11px] bg-[#050508] hover:bg-cyan-950/40 border border-white/5 hover:border-cyan-500/40 text-gray-300 hover:text-cyan-300 px-2.5 py-1 rounded-sm transition-all font-mono"
+            onClick={() => handlePreset('Jarvis, run system diagnostics and check server memory.', 'TERMINAL')}
+            className="text-[11px] bg-[#050508]/80 hover:bg-amber-950/40 border border-white/5 hover:border-amber-500/40 text-gray-300 hover:text-amber-300 px-3 py-1 rounded transition-all font-mono"
           >
             📊 System Diagnostic (Tier 1 Safe)
           </button>
           <button
             type="button"
-            onClick={() => handlePreset('Jarvis, delete all temporary backup files in root directory.')}
-            className="text-[11px] bg-[#050508] hover:bg-red-950/40 border border-white/5 hover:border-red-500/40 text-gray-300 hover:text-red-300 px-2.5 py-1 rounded-sm transition-all font-mono"
+            onClick={() => handlePreset('Jarvis, delete all temporary backup files in root directory.', 'SECURITY')}
+            className="text-[11px] bg-[#050508]/80 hover:bg-red-950/40 border border-white/5 hover:border-red-500/40 text-gray-300 hover:text-red-300 px-3 py-1 rounded transition-all font-mono"
           >
             ⚠️ Delete Files (Tier 3 Critical Admin)
           </button>
@@ -934,7 +1017,7 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
           onProcessCommand={onProcessCommand}
           onOpenSplitWorkspace={onOpenSplitWorkspace}
           soundEnabled={soundEnabled}
-          accentHex={currentPalette.accentHex}
+          accentHex={getHudIndicatorColor()}
         />
       </form>
     </div>

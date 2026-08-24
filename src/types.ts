@@ -55,6 +55,10 @@ export interface CommandHistoryItem {
   executionTimeMs?: number;
   isFavorite?: boolean;
   source?: 'VOICE' | 'TEXT' | 'TERMINAL' | 'SAMPLE_PRESET' | 'HISTORY_REPLAY';
+  taskQueue?: ActionPlanStep[];
+  reasoningChain?: string[];
+  securityStatus?: any;
+  guardianConsensus?: any;
 }
 
 export interface ActionPlanStep {

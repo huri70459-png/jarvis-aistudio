@@ -667,6 +667,7 @@ export default function App() {
   const [settings, setSettings] = useState<JarvisSettings>(() => loadJarvisSettings());
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [browserInitialUrl, setBrowserInitialUrl] = useState('about:blank');
 
   const [activeView, setActiveView] = useState<'HUD' | 'BLUEPRINT' | 'STRATEGY'>(() => settings.startup.defaultView || 'HUD');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -677,7 +678,7 @@ export default function App() {
   const [cognitiveState, setCognitiveState] = useState<CognitiveState | null>(null);
 
   // Input bar ref for focus hotkey
-  const commandInputRef = useRef<HTMLInputElement>(null);
+  const commandInputRef = useRef<HTMLTextAreaElement>(null);
 
   // Left Drawer Tabs: 'HISTORY' | 'DOWNLOADS' | 'TELEMETRY' | 'TERMINAL' | 'ALERTS'
   const [leftDrawerTab, setLeftDrawerTab] = useState<'HISTORY' | 'DOWNLOADS' | 'TELEMETRY' | 'TERMINAL' | 'ALERTS'>('HISTORY');
@@ -1167,6 +1168,24 @@ export default function App() {
       setShowArtifactCanvasPanel(true);
     }
 
+    // Conversational triggers for specialized tools
+    if (normalizedInput.includes('browser') || normalizedInput.includes('youtube') || normalizedInput.includes('navigate to') || normalizedInput.includes('open google') || normalizedInput.includes('open github')) {
+      if (normalizedInput.includes('youtube')) {
+        setBrowserInitialUrl('https://www.youtube.com');
+      } else if (normalizedInput.includes('github')) {
+        setBrowserInitialUrl('https://github.com');
+      } else if (normalizedInput.includes('google')) {
+        setBrowserInitialUrl('https://www.google.com');
+      } else {
+        setBrowserInitialUrl('about:blank');
+      }
+      setDockActiveTool('browser');
+    } else if (normalizedInput.includes('note') || normalizedInput.includes('sticky') || normalizedInput.includes('memo')) {
+      setDockActiveTool('notes');
+    } else if (normalizedInput.includes('snip') || normalizedInput.includes('screenshot') || normalizedInput.includes('capture')) {
+      setDockActiveTool('snipping');
+    }
+
     try {
       const response = await fetch('/api/jarvis/process', {
         method: 'POST',
@@ -1197,10 +1216,14 @@ export default function App() {
         intent: data.intent || 'SYSTEM_EXECUTION',
         status: data.securityStatus?.requiresConfirmation ? 'awaiting_confirmation' : 'completed',
         securityTier: data.securityStatus?.tier || 'TIER_1_SAFE',
-        outputSummary: data.taskQueue?.[0]?.output || data.finalSpeechResponse || 'Executed in microkernel sandbox.',
+        outputSummary: data.finalSpeechResponse || (data.taskQueue?.[0]?.output ? (typeof data.taskQueue[0].output === 'string' && data.taskQueue[0].output.startsWith('{') ? (JSON.parse(data.taskQueue[0].output).content || JSON.parse(data.taskQueue[0].output).output || data.taskQueue[0].output) : data.taskQueue[0].output) : '') || 'Executed in microkernel sandbox.',
         executionTimeMs: latency,
         isFavorite: false,
         source: isListening ? 'VOICE' : 'TEXT',
+        taskQueue: data.taskQueue,
+        reasoningChain: data.reasoningChain,
+        securityStatus: data.securityStatus,
+        guardianConsensus: data.guardianConsensus,
       };
 
       setCommandHistory((prev) => {
@@ -3035,7 +3058,7 @@ export default function App() {
               </button>
             </div>
             <div className="flex-1 overflow-hidden pt-2">
-              <VirtualBrowser settings={settings} />
+              <VirtualBrowser settings={settings} initialUrl={browserInitialUrl} />
             </div>
           </div>
         </div>
