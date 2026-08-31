@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, Reorder } from 'motion/react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { CognitiveState, SystemStats, CommandHistoryItem, UserMacro, JarvisSettings } from './types';
 import { HeaderNav } from './components/HeaderNav';
 import { ArcReactorCanvas } from './components/ArcReactorCanvas';
@@ -3104,6 +3105,9 @@ export default function App() {
 
       {/* macOS / Linux Inspired Bottom Command Dock */}
       <MacDock />
+      
+      {/* Vercel Speed Insights */}
+      <SpeedInsights />
     </div>
   );
 }
