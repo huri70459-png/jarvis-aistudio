@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { useJarvisStore } from './stores/jarvisStore';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { PhaseTransition } from './components/PhaseTransition';
 
 // Heavy surfaces split out of the main bundle.
 const JarvisLandingPage = lazy(() =>
@@ -27,7 +28,9 @@ export default function App() {
       <Suspense fallback={<BootFallback />}>
         {phase === 'os' ? (
           <ErrorBoundary label="os-dashboard">
-            <OSDashboard />
+            <PhaseTransition>
+              <OSDashboard />
+            </PhaseTransition>
           </ErrorBoundary>
         ) : (
           <ErrorBoundary label="landing">

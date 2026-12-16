@@ -1,9 +1,13 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, Reorder } from 'motion/react';
 import { CognitiveState, SystemStats, CommandHistoryItem, UserMacro, JarvisSettings } from '../types';
 import { HeaderNav } from '../components/HeaderNav';
 import { ArcReactorCanvas } from '../components/ArcReactorCanvas';
 import { VoiceCommandInput } from '../components/VoiceCommandInput';
+import { VoiceWave } from '../components/VoiceWave';
+import { PhaseTransition } from '../components/PhaseTransition';
+import { SecurityAuthModal } from '../components/SecurityAuthModal';
+import { useGlobalHotkeys } from '../hooks/useGlobalHotkeys';
 import { CognitiveGraphViewer } from '../components/CognitiveGraphViewer';
 import { ActuatorSimulator } from '../components/ActuatorSimulator';
 import { SecurityMeshModal } from '../components/SecurityMeshModal';
@@ -629,9 +633,27 @@ interface GridLayoutProps {
   className?: string;
   values?: any[];
   onReorder?: (newOrder: any[]) => void;
+  workspaceMode?: 'tactical' | 'minimal' | 'split';
 }
 
-const GridLayout = ({ children, initial, animate, transition, className, values, onReorder }: GridLayoutProps) => {
+const WORKSPACE_GRID_CLASSES: Record<'tactical' | 'minimal' | 'split', string> = {
+  minimal: 'grid-cols-1 max-w-4xl mx-auto',
+  split: 'grid-cols-1 lg:grid-cols-2',
+  tactical: 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3',
+};
+
+const GridLayout = ({
+  children,
+  initial,
+  animate,
+  transition,
+  className,
+  values,
+  onReorder,
+  workspaceMode = 'tactical',
+}: GridLayoutProps) => {
+  const gridColsClass = WORKSPACE_GRID_CLASSES[workspaceMode];
+
   if (values && onReorder) {
     return (
       <Reorder.Group
@@ -641,7 +663,7 @@ const GridLayout = ({ children, initial, animate, transition, className, values,
         initial={initial}
         animate={animate}
         transition={transition}
-        className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start ${className || ''}`}
+        className={`grid ${gridColsClass} gap-4 items-start ${className || ''}`}
       >
         {children}
       </Reorder.Group>
@@ -653,7 +675,7 @@ const GridLayout = ({ children, initial, animate, transition, className, values,
       initial={initial}
       animate={animate}
       transition={transition}
-      className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start ${className || ''}`}
+      className={`grid ${gridColsClass} gap-4 items-start ${className || ''}`}
     >
       {children}
     </motion.div>
@@ -661,7 +683,30 @@ const GridLayout = ({ children, initial, animate, transition, className, values,
 };
 
 export default function OSDashboard() {
-  const { workspaceMode, dockActiveTool, setDockActiveTool, setPhase, initListeners } = useJarvisStore();
+  const {
+    workspaceMode,
+    dockActiveTool,
+    setDockActiveTool,
+    setPhase,
+    initListeners,
+    isSettingsOpen,
+    setSettingsOpen,
+    isUnifiedSearchOpen,
+    setUnifiedSearchOpen,
+    isShortcutGuideOpen,
+    setShortcutGuideOpen,
+    isSecurityMeshOpen,
+    setSecurityMeshOpen,
+    pendingSecurityAuth,
+    setPendingSecurityAuth,
+    isAiCapabilitiesOpen,
+    setAiCapabilitiesOpen,
+    isConsolidatedNotificationOpen,
+    setConsolidatedNotificationOpen,
+    isUserDeveloperGuideOpen,
+    setuserDeveloperGuideOpen,
+    setShaderTint,
+  } = useJarvisStore();
 
   useEffect(() => {
     return initListeners();
@@ -669,7 +714,6 @@ export default function OSDashboard() {
 
   // Master Settings State with Persistence
   const [settings, setSettings] = useState<JarvisSettings>(() => loadJarvisSettings());
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [browserInitialUrl, setBrowserInitialUrl] = useState('about:blank');
 
@@ -716,14 +760,11 @@ export default function OSDashboard() {
   const [showCronBrokerPanel, setShowCronBrokerPanel] = useState(false);
   const [showZeroTrustIdentityPanel, setShowZeroTrustIdentityPanel] = useState(false);
   const [showSystemOptimizerPanel, setShowSystemOptimizerPanel] = useState(false);
-  const [isUnifiedSearchOpen, setIsUnifiedSearchOpen] = useState(false);
-  const [isConsolidatedNotificationsOpen, setIsConsolidatedNotificationsOpen] = useState(false);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState<number>(() => {
     return consolidatedNotificationEngine.getDigest().unreadCount;
   });
   const [isToolboxOpen, setIsToolboxOpen] = useState(false);
   const [toolboxInitialApp, setToolboxInitialApp] = useState<'EDITOR' | 'SNIP' | 'NOTES'>('EDITOR');
-  const [isAiDeckOpen, setIsAiDeckOpen] = useState(false);
   const [aiDeckInitialTab, setAiDeckInitialTab] = useState<AiDeckTab>('CHAT');
 
   // Side-by-Side Dual-Pane Split View State (Claude Desktop Benchmark)
@@ -792,10 +833,17 @@ export default function OSDashboard() {
   const [isLeftDrawerPinned, setIsLeftDrawerPinned] = useState(false);
   const [isRightDrawerOpen, setIsRightDrawerOpen] = useState(false);
   const [isRightDrawerPinned, setIsRightDrawerPinned] = useState(false);
-  const [isShortcutGuideOpen, setIsShortcutGuideOpen] = useState(false);
-  const [isUserGuideOpen, setIsUserGuideOpen] = useState(false);
-  const [securityMeshOpen, setSecurityMeshOpen] = useState(false);
-  const [pendingSecurityAuth, setPendingSecurityAuth] = useState<{ authRequestId: string; tool: string; command: string; tier: string } | null>(null);
+
+  const handleCloseLocalOverlays = useCallback(() => {
+    setIsToolboxOpen(false);
+    setIsLeftDrawerOpen(false);
+    setIsRightDrawerOpen(false);
+  }, []);
+
+  useGlobalHotkeys({
+    onEscape: handleCloseLocalOverlays,
+    soundEnabled,
+  });
 
   // New updates indicator badges
   const [hasNewLogs, setHasNewLogs] = useState(false);
@@ -873,7 +921,7 @@ export default function OSDashboard() {
     }
   }, []);
 
-  // Sync theme mode and palette to HTML and body data attributes for smooth CSS transitions
+  // Sync theme mode, palette, and shaderTint CSS variables for cohesive OS theming
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.setAttribute('data-theme-mode', settings.theme.mode);
@@ -881,7 +929,10 @@ export default function OSDashboard() {
       document.body.setAttribute('data-theme-mode', settings.theme.mode);
       document.body.setAttribute('data-theme-palette', settings.theme.palette);
     }
-  }, [settings.theme.mode, settings.theme.palette]);
+    if (currentPalette?.accentHex) {
+      setShaderTint(currentPalette.accentHex);
+    }
+  }, [settings.theme.mode, settings.theme.palette, currentPalette?.accentHex, setShaderTint]);
 
   // Update Settings Handler
   const handleUpdateSettings = (newSettings: JarvisSettings) => {
@@ -1026,8 +1077,8 @@ export default function OSDashboard() {
 
       const pressed = formatEventKey(e);
 
-      // Emergency Halt Hotkey (e.g. Escape or custom)
-      if (pressed === settings.hotkeys.emergencyHalt || e.key === 'Escape') {
+      // Emergency Halt Hotkey (custom non-Escape binding only; Escape is owned by useGlobalHotkeys)
+      if (settings.hotkeys.emergencyHalt && settings.hotkeys.emergencyHalt !== 'Escape' && pressed === settings.hotkeys.emergencyHalt) {
         if (!isSettingsOpen) {
           handleTriggerEmergencyHalt();
           e.preventDefault();
@@ -1037,7 +1088,7 @@ export default function OSDashboard() {
 
       // Settings Hotkey (e.g. Alt+S or Ctrl+,)
       if (pressed === settings.hotkeys.toggleSettings || (e.altKey && e.key.toLowerCase() === 's')) {
-        setIsSettingsOpen(prev => !prev);
+        setSettingsOpen(!useJarvisStore.getState().isSettingsOpen);
         e.preventDefault();
         return;
       }
@@ -1056,38 +1107,28 @@ export default function OSDashboard() {
         return;
       }
 
-      // Focus Command Input (e.g. Ctrl+K)
-      if (pressed === settings.hotkeys.focusCommandInput || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
-        commandInputRef.current?.focus();
+      // Toggle Shortcut Guide (?)
+      if (e.key === '?' && !isInput && !isSettingsOpen) {
+        setShortcutGuideOpen(!useJarvisStore.getState().isShortcutGuideOpen);
         e.preventDefault();
         return;
-      }
-
-      // Toggle Shortcut Guide (Shift + / or ?)
-      if ((e.shiftKey && e.key === '/') || e.key === '?') {
-        if (!isInput && !isSettingsOpen) {
-          setIsShortcutGuideOpen(prev => !prev);
-          e.preventDefault();
-          return;
-        }
       }
 
       // Toggle User & Developer Guide Modal (Alt + G)
       if (e.altKey && e.key.toLowerCase() === 'g') {
         if (!isInput && !isSettingsOpen) {
-          setIsUserGuideOpen(prev => !prev);
+          setuserDeveloperGuideOpen(!useJarvisStore.getState().isUserDeveloperGuideOpen);
           e.preventDefault();
           return;
         }
       }
 
-      // Toggle Unified Quick Launcher (Cmd+K, Ctrl+K, Option+Space, Alt+Space, Alt+U)
+      // Toggle Unified Quick Launcher (Option+Space, Alt+Space, Alt+U — Cmd/Ctrl+K handled by useGlobalHotkeys)
       if (
-        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') ||
         (e.altKey && e.code === 'Space') ||
         (e.altKey && e.key.toLowerCase() === 'u')
       ) {
-        setIsUnifiedSearchOpen(prev => !prev);
+        setUnifiedSearchOpen(!useJarvisStore.getState().isUnifiedSearchOpen);
         playSoundEffect('click', soundEnabled);
         e.preventDefault();
         return;
@@ -1113,7 +1154,7 @@ export default function OSDashboard() {
 
       // Toggle AI Capabilities Deck (Alt+A or Alt+J)
       if ((e.altKey && (e.key.toLowerCase() === 'a' || e.key.toLowerCase() === 'j'))) {
-        setIsAiDeckOpen(prev => !prev);
+        setAiCapabilitiesOpen(!useJarvisStore.getState().isAiCapabilitiesOpen);
         playSoundEffect('click', soundEnabled);
         e.preventDefault();
         return;
@@ -1594,9 +1635,9 @@ export default function OSDashboard() {
         isEmergencyHalt={isEmergencyHalt}
         onTriggerEmergencyHalt={handleTriggerEmergencyHalt}
         settings={settings}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenShortcutGuide={() => setIsShortcutGuideOpen(true)}
-        onOpenUserGuide={() => setIsUserGuideOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenShortcutGuide={() => setShortcutGuideOpen(true)}
+        onOpenUserGuide={() => setuserDeveloperGuideOpen(true)}
         showEdgeVoicePanel={showEdgeVoicePanel}
         onToggleEdgeVoicePanel={() => setShowEdgeVoicePanel(!showEdgeVoicePanel)}
         showFoveatedAxPanel={showFoveatedAxPanel}
@@ -1629,13 +1670,13 @@ export default function OSDashboard() {
         onToggleZeroTrustIdentityPanel={() => setShowZeroTrustIdentityPanel(!showZeroTrustIdentityPanel)}
         showSystemOptimizerPanel={showSystemOptimizerPanel}
         onToggleSystemOptimizerPanel={() => setShowSystemOptimizerPanel(!showSystemOptimizerPanel)}
-        onOpenUnifiedSearch={() => setIsUnifiedSearchOpen(true)}
-        onOpenNotifications={() => setIsConsolidatedNotificationsOpen(true)}
+        onOpenUnifiedSearch={() => setUnifiedSearchOpen(true)}
+        onOpenNotifications={() => setConsolidatedNotificationOpen(true)}
         unreadNotificationCount={unreadNotificationCount}
         isToolboxOpen={isToolboxOpen}
         onToggleToolbox={() => setIsToolboxOpen(!isToolboxOpen)}
-        isAiDeckOpen={isAiDeckOpen}
-        onToggleAiDeck={() => setIsAiDeckOpen(!isAiDeckOpen)}
+        isAiDeckOpen={isAiCapabilitiesOpen}
+        onToggleAiDeck={() => setAiCapabilitiesOpen(!isAiCapabilitiesOpen)}
         isSplitViewEnabled={isSplitViewEnabled}
         onToggleSplitView={() => setIsSplitViewEnabled(!isSplitViewEnabled)}
       />
@@ -2093,8 +2134,9 @@ export default function OSDashboard() {
         </aside>
       )}
 
-      {/* Main Content View */}
-      <main className={`flex-1 ${isSplitViewEnabled ? 'max-w-[1800px]' : 'max-w-6xl'} w-full mx-auto p-4 sm:p-6 space-y-6 z-10 transition-all duration-300`}>
+      {/* Main Content View wrapped in Cinematic PhaseTransition */}
+      <PhaseTransition playBootSound={false} className="flex-1 w-full z-10">
+      <main className={`flex-1 ${isSplitViewEnabled || workspaceMode === 'split' ? 'max-w-[1800px]' : workspaceMode === 'minimal' ? 'max-w-4xl' : 'max-w-6xl'} w-full mx-auto p-4 sm:p-6 space-y-6 transition-all duration-300`}>
         {/* VIEW 1: DUAL-PANE SPLIT VIEW (CLAUDE DESKTOP BENCHMARK) */}
         {activeView === 'HUD' && isSplitViewEnabled && (
           <div className="space-y-4 animate-in fade-in duration-300">
@@ -2168,7 +2210,7 @@ export default function OSDashboard() {
                     </span>
                   </div>
 
-                  <div className="flex justify-center py-2">
+                  <div className="flex flex-col items-center gap-3 py-2">
                     <ArcReactorCanvas
                       status={getReactorStatus()}
                       audioLevel={isListening ? 0.6 : isProcessing ? 0.4 : 0.1}
@@ -2176,6 +2218,11 @@ export default function OSDashboard() {
                       pulsingEnabled={settings.theme.arcReactorPulsing}
                       accentColor={currentPalette.accentHex}
                       onClick={() => handleProcessCommand('Jarvis, run system diagnostics and check server memory.')}
+                    />
+                    <VoiceWave
+                      compact
+                      stateOverride={isListening ? 'LISTENING' : isProcessing ? 'PROCESSING' : undefined}
+                      className="w-full max-w-xs"
                     />
                   </div>
 
@@ -2223,9 +2270,10 @@ export default function OSDashboard() {
           </div>
         )}
 
-        {/* VIEW 1: COMMAND HUD SIMULATOR (Standard Layout) */}
+        {/* VIEW 1: COMMAND HUD SIMULATOR (Standard Layout driven by workspaceMode) */}
         {activeView === 'HUD' && !isSplitViewEnabled && (
           <GridLayout
+            workspaceMode={workspaceMode}
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
@@ -2234,7 +2282,7 @@ export default function OSDashboard() {
           >
             {/* Main Center Stage: Arc Reactor Core & Natural Language Input */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-center bento-card-glass shadow-2xl relative overflow-hidden col-span-full">
-              <div className="lg:col-span-1 flex flex-col items-center justify-center border-b lg:border-b-0 lg:border-r border-white/10 pb-6 lg:pb-0 lg:pr-6">
+              <div className="lg:col-span-1 flex flex-col items-center justify-center gap-4 border-b lg:border-b-0 lg:border-r border-white/10 pb-6 lg:pb-0 lg:pr-6">
                 <ArcReactorCanvas
                   status={getReactorStatus()}
                   audioLevel={isListening ? 0.6 : isProcessing ? 0.4 : 0.1}
@@ -2242,6 +2290,10 @@ export default function OSDashboard() {
                   pulsingEnabled={settings.theme.arcReactorPulsing}
                   accentColor={currentPalette.accentHex}
                   onClick={() => handleProcessCommand('Jarvis, run system diagnostics and check server memory.')}
+                />
+                <VoiceWave
+                  stateOverride={isListening ? 'LISTENING' : isProcessing ? 'PROCESSING' : undefined}
+                  className="w-full max-w-xs"
                 />
               </div>
 
@@ -2482,7 +2534,7 @@ export default function OSDashboard() {
                   <button
                     onClick={() => {
                       playSoundEffect('click', soundEnabled);
-                      setIsSettingsOpen(true);
+                      setSettingsOpen(true);
                     }}
                     className="flex items-center space-x-2 px-3 py-1.5 rounded text-xs font-mono bg-white/5 border border-white/10 text-gray-300 hover:text-white hover:bg-white/10 hover:border-cyan-500/50 transition-all shadow-sm"
                     title="Open Settings (Alt+S)"
@@ -2949,8 +3001,12 @@ export default function OSDashboard() {
         {/* VIEW 3: STRATEGIC RESEARCH & COMPETITIVE MATRIX */}
         {activeView === 'STRATEGY' && <StrategicResearchMatrixPanel soundEnabled={soundEnabled} />}
       </main>
+      </PhaseTransition>
 
-      {/* Security Mesh Authorization Modal (HITL) */}
+      {/* Zero-Trust Security Auth Modal (Zustand-driven) */}
+      {isSecurityMeshOpen && <SecurityAuthModal />}
+
+      {/* Security Mesh Authorization Modal (HITL Cognitive State) */}
       {cognitiveState?.securityStatus.requiresConfirmation && (
         <SecurityMeshModal
           state={cognitiveState}
@@ -2970,8 +3026,8 @@ export default function OSDashboard() {
 
       {/* J.A.R.V.I.S. AI Capabilities Command Deck Studio */}
       <AiCapabilitiesDeckModal
-        isOpen={isAiDeckOpen}
-        onClose={() => setIsAiDeckOpen(false)}
+        isOpen={isAiCapabilitiesOpen}
+        onClose={() => setAiCapabilitiesOpen(false)}
         settings={settings}
         initialTab={aiDeckInitialTab}
         onExecuteCommand={(cmd) => handleProcessCommand(cmd)}
@@ -2980,7 +3036,7 @@ export default function OSDashboard() {
       {/* Global Customizable Settings Modal */}
       <SettingsModal
         isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
+        onClose={() => setSettingsOpen(false)}
         settings={settings}
         onUpdateSettings={handleUpdateSettings}
         onTestVoice={(text) => speakText(text)}
@@ -2990,23 +3046,23 @@ export default function OSDashboard() {
       {/* Overlay Shortcut Guide Modal */}
       <ShortcutGuideModal
         isOpen={isShortcutGuideOpen}
-        onClose={() => setIsShortcutGuideOpen(false)}
+        onClose={() => setShortcutGuideOpen(false)}
         settings={settings}
         soundEnabled={soundEnabled}
       />
 
       {/* Comprehensive User & Developer Guide Modal */}
       <UserDeveloperGuideModal
-        isOpen={isUserGuideOpen}
-        onClose={() => setIsUserGuideOpen(false)}
+        isOpen={isUserDeveloperGuideOpen}
+        onClose={() => setuserDeveloperGuideOpen(false)}
         settings={settings}
         soundEnabled={soundEnabled}
       />
 
-      {/* Unified In-Memory Fast Search Modal (Ctrl + K) */}
+      {/* Unified In-Memory Fast Search Modal (Cmd/Ctrl + K) */}
       <UnifiedSearchModal
         isOpen={isUnifiedSearchOpen}
-        onClose={() => setIsUnifiedSearchOpen(false)}
+        onClose={() => setUnifiedSearchOpen(false)}
         soundEnabled={soundEnabled}
         onExecuteCommand={(cmd) => {
           if (commandInputRef.current) {
@@ -3017,7 +3073,7 @@ export default function OSDashboard() {
         }}
         onOpenAiDeck={(tab) => {
           if (tab) setAiDeckInitialTab(tab as any);
-          setIsAiDeckOpen(true);
+          setAiCapabilitiesOpen(true);
         }}
         onOpenDownloadsDrawer={() => {
           setIsRightDrawerOpen(true);
@@ -3026,8 +3082,8 @@ export default function OSDashboard() {
 
       {/* Consolidated Notification Center Modal */}
       <ConsolidatedNotificationModal
-        isOpen={isConsolidatedNotificationsOpen}
-        onClose={() => setIsConsolidatedNotificationsOpen(false)}
+        isOpen={isConsolidatedNotificationOpen}
+        onClose={() => setConsolidatedNotificationOpen(false)}
         soundEnabled={soundEnabled}
         onExecuteCommand={(cmd) => {
           handleProcessCommand(cmd);
