@@ -344,5 +344,31 @@ dialog,
   scrollbar-width: none;
 }
 
-
-
+/* ===== P5: single-accent semantic utilities (drive off --jarvis-primary / --panel-*) ===== */
+.accent-text   { color: var(--jarvis-primary); }
+.accent-border { border-color: color-mix(in oklab, var(--jarvis-primary) 45%, transparent); }
+.accent-bg     { background-color: color-mix(in oklab, var(--jarvis-primary) 16%, transparent); }
+.accent-glow   { box-shadow: 0 0 12px color-mix(in oklab, var(--jarvis-primary) 28%, transparent); }
+.accent-chip {
+  color: var(--jarvis-primary);
+  border-color: color-mix(in oklab, var(--jarvis-primary) 35%, transparent);
+  background: color-mix(in oklab, var(--jarvis-primary) 8%, transparent);
+}
+.accent-chip-active {
+  color: var(--jarvis-primary);
+  border-color: color-mix(in oklab, var(--jarvis-primary) 60%, transparent);
+  background: color-mix(in oklab, var(--jarvis-primary) 18%, transparent);
+  box-shadow: 0 0 12px color-mix(in oklab, var(--jarvis-primary) 30%, transparent);
+}
+.accent-chip:hover {
+  border-color: color-mix(in oklab, var(--jarvis-primary) 60%, transparent);
+  background: color-mix(in oklab, var(--jarvis-primary) 18%, transparent);
+  box-shadow: 0 0 12px color-mix(in oklab, var(--jarvis-primary) 30%, transparent);
+}
+:where(button, a, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--jarvis-primary);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
+}
