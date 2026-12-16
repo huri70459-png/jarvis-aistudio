@@ -796,10 +796,17 @@ export default function OSDashboard() {
   const [isRightDrawerPinned, setIsRightDrawerPinned] = useState(false);
 
   const handleCloseLocalOverlays = useCallback(() => {
-    setIsToolboxOpen(false);
-    setIsLeftDrawerOpen(false);
-    setIsRightDrawerOpen(false);
-  }, []);
+    if (isToolboxOpen) {
+      setIsToolboxOpen(false);
+      return true;
+    }
+    if (isLeftDrawerOpen || isRightDrawerOpen) {
+      setIsLeftDrawerOpen(false);
+      setIsRightDrawerOpen(false);
+      return true;
+    }
+    return false;
+  }, [isToolboxOpen, isLeftDrawerOpen, isRightDrawerOpen]);
 
   useGlobalHotkeys({
     onEscape: handleCloseLocalOverlays,
@@ -1058,8 +1065,8 @@ export default function OSDashboard() {
         }
       }
 
-      // Settings Hotkey (e.g. Alt+S or Ctrl+,)
-      if (pressed === settings.hotkeys.toggleSettings || (e.altKey && e.key.toLowerCase() === 's')) {
+      // Settings Hotkey (custom non-Alt+S binding; Alt+S is owned by useGlobalHotkeys)
+      if (settings.hotkeys.toggleSettings && settings.hotkeys.toggleSettings !== 'Alt+S' && pressed === settings.hotkeys.toggleSettings) {
         setSettingsOpen(!useJarvisStore.getState().isSettingsOpen);
         e.preventDefault();
         return;
@@ -1596,6 +1603,19 @@ export default function OSDashboard() {
           : 'bg-[#050508] text-gray-300'
       } font-sans selection:bg-cyan-500/30 selection:text-cyan-200 flex flex-col relative overflow-x-hidden transition-colors duration-500 ease-in-out theme-container`}
     >
+      {/* Keyboard Skip Link */}
+      <a
+        href="#jarvis-main"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[100] focus:px-3 focus:py-2 focus:rounded focus:bg-[#050508] focus:text-white focus:text-xs"
+      >
+        Skip to console
+      </a>
+
+      {/* Assertive Emergency Halt Live Region */}
+      <div role="alert" aria-live="assertive" className="sr-only">
+        {isEmergencyHalt ? 'Emergency halt engaged. All autonomous actuators suspended.' : ''}
+      </div>
+
       {/* Background Radial Grid Synced to CPU Load */}
       {settings.theme.backgroundGrid && (
         <BackgroundCpuGrid cpuLoadPercent={stats.cpuLoadPercent} />
@@ -1665,7 +1685,11 @@ export default function OSDashboard() {
 
       {/* AUDIBLE ALERT NOTIFICATION TOAST BANNER */}
       {activeAlertBanner && (
-        <div className="fixed top-20 right-6 z-50 animate-in slide-in-from-top-4 duration-300">
+        <div
+          role={activeAlertBanner.severity === 'CRITICAL' ? 'alert' : 'status'}
+          aria-live={activeAlertBanner.severity === 'CRITICAL' ? 'assertive' : 'polite'}
+          className="fixed top-20 right-6 z-50 animate-in slide-in-from-top-4 duration-300"
+        >
           <div
             className={`p-4 rounded-sm border shadow-2xl backdrop-blur-xl flex items-center space-x-3.5 max-w-md ${
               activeAlertBanner.severity === 'CRITICAL'
@@ -1673,11 +1697,11 @@ export default function OSDashboard() {
                 : 'bg-amber-950/90 border-amber-500/80 text-amber-200 shadow-[0_0_30px_rgba(245,158,11,0.4)]'
             }`}
           >
-            <div className="p-2 rounded bg-black/40 border border-white/10 shrink-0">
+            <div className="p-2 rounded bg-black/40 border border-white/10 shrink-0" aria-hidden="true">
               {activeAlertBanner.severity === 'CRITICAL' ? (
-                <AlertTriangle className="w-5 h-5 text-red-400 animate-pulse" />
+                <AlertTriangle className="w-5 h-5 text-red-400 animate-pulse" aria-hidden="true" />
               ) : (
-                <Flame className="w-5 h-5 text-amber-400 animate-pulse" />
+                <Flame className="w-5 h-5 text-amber-400 animate-pulse" aria-hidden="true" />
               )}
             </div>
             <div className="space-y-0.5 font-mono">
@@ -1685,11 +1709,13 @@ export default function OSDashboard() {
                 <span className="text-xs font-bold uppercase tracking-wider text-white">
                   {activeAlertBanner.title}
                 </span>
-                <Volume2 className="w-3.5 h-3.5 text-white/80 animate-ping" />
+                <Volume2 className="w-3.5 h-3.5 text-white/80 animate-ping" aria-hidden="true" />
               </div>
               <p className="text-[11px] text-gray-300 font-sans">{activeAlertBanner.reason}</p>
             </div>
             <button
+              type="button"
+              aria-label="Dismiss alert"
               onClick={() => setActiveAlertBanner(null)}
               className="text-gray-400 hover:text-white p-1"
             >
@@ -2115,7 +2141,12 @@ export default function OSDashboard() {
 
       {/* Main Content View wrapped in Cinematic PhaseTransition */}
       <PhaseTransition playBootSound={false} className="flex-1 w-full z-10">
-      <main className={`flex-1 ${isSplitViewEnabled || workspaceMode === 'split' ? 'max-w-[1800px]' : workspaceMode === 'minimal' ? 'max-w-4xl' : 'max-w-6xl'} w-full mx-auto p-4 sm:p-6 space-y-6 transition-all duration-300`}>
+      <main
+        id="jarvis-main"
+        role="main"
+        aria-label="J.A.R.V.I.S. command console"
+        className={`flex-1 ${isSplitViewEnabled || workspaceMode === 'split' ? 'max-w-[1800px]' : workspaceMode === 'minimal' ? 'max-w-4xl' : 'max-w-6xl'} w-full mx-auto p-4 sm:p-6 space-y-6 transition-all duration-300`}
+      >
         {/* VIEW 1: DUAL-PANE SPLIT VIEW (CLAUDE DESKTOP BENCHMARK) */}
         {activeView === 'HUD' && isSplitViewEnabled && (
           <div className="space-y-4 animate-in fade-in duration-300">
@@ -2251,6 +2282,7 @@ export default function OSDashboard() {
 
         {/* VIEW 1: COMMAND HUD SIMULATOR (Standard Layout driven by workspaceMode) */}
         {activeView === 'HUD' && !isSplitViewEnabled && (
+          <section role="region" aria-label="Active modules">
           <GridLayout
             workspaceMode={workspaceMode}
             initial={{ opacity: 0, scale: 0.95 }}
@@ -2316,7 +2348,7 @@ export default function OSDashboard() {
             <div className="bento-card-glass space-y-5 shadow-xl col-span-full">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-white/5 pb-3">
                 <div className="flex items-center space-x-2">
-                  <Sparkles className="w-4 h-4 accent-text" />
+                  <Sparkles className="w-4 h-4 accent-text" aria-hidden="true" />
                   <h3 className="text-xs font-mono font-bold uppercase tracking-widest accent-text">
                     Live System Status &amp; Expandable Auxiliary Control Drawers
                   </h3>
@@ -2325,6 +2357,8 @@ export default function OSDashboard() {
                 {/* Drawer Launcher Action Buttons */}
                 <div className="flex flex-wrap items-center gap-2">
                   <button
+                    type="button"
+                    aria-pressed={(isLeftDrawerPinned || isLeftDrawerOpen) && leftDrawerTab === 'HISTORY'}
                     onClick={() => {
                       setLeftDrawerTab('HISTORY');
                       setIsLeftDrawerPinned(true);
@@ -2337,12 +2371,14 @@ export default function OSDashboard() {
                         : 'accent-chip'
                     }`}
                   >
-                    <Clock className="w-3.5 h-3.5 accent-text" />
+                    <Clock className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>Search History ({commandHistory.length})</span>
-                    <ChevronRight className="w-3 h-3 accent-text" />
+                    <ChevronRight className="w-3 h-3 accent-text" aria-hidden="true" />
                   </button>
 
                   <button
+                    type="button"
+                    aria-pressed={(isLeftDrawerPinned || isLeftDrawerOpen) && leftDrawerTab === 'DOWNLOADS'}
                     onClick={() => {
                       setLeftDrawerTab('DOWNLOADS');
                       setIsLeftDrawerPinned(true);
@@ -2355,12 +2391,14 @@ export default function OSDashboard() {
                         : 'accent-chip'
                     }`}
                   >
-                    <Download className="w-3.5 h-3.5 accent-text" />
+                    <Download className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>Downloads Archive ({downloadCount})</span>
-                    <ChevronRight className="w-3 h-3 accent-text" />
+                    <ChevronRight className="w-3 h-3 accent-text" aria-hidden="true" />
                   </button>
 
                   <button
+                    type="button"
+                    aria-pressed={(isLeftDrawerPinned || isLeftDrawerOpen) && leftDrawerTab === 'TELEMETRY'}
                     onClick={() => {
                       setLeftDrawerTab('TELEMETRY');
                       setIsLeftDrawerPinned(true);
@@ -2373,12 +2411,14 @@ export default function OSDashboard() {
                         : 'accent-chip'
                     }`}
                   >
-                    <BarChart2 className="w-3.5 h-3.5 accent-text" />
+                    <BarChart2 className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>Telemetry &amp; Logs</span>
-                    <ChevronRight className="w-3 h-3 accent-text" />
+                    <ChevronRight className="w-3 h-3 accent-text" aria-hidden="true" />
                   </button>
 
                   <button
+                    type="button"
+                    aria-pressed={(isRightDrawerPinned || isRightDrawerOpen) && rightDrawerTab === 'MACROS'}
                     onClick={() => {
                       setRightDrawerTab('MACROS');
                       setIsRightDrawerPinned(true);
@@ -2391,12 +2431,14 @@ export default function OSDashboard() {
                         : 'accent-chip'
                     }`}
                   >
-                    <Zap className="w-3.5 h-3.5 accent-text" />
+                    <Zap className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>Quick Macros ({macros.length})</span>
-                    <ChevronRight className="w-3 h-3 accent-text" />
+                    <ChevronRight className="w-3 h-3 accent-text" aria-hidden="true" />
                   </button>
 
                   <button
+                    type="button"
+                    aria-pressed={(isRightDrawerPinned || isRightDrawerOpen) && rightDrawerTab === 'COGNITIVE'}
                     onClick={() => {
                       setRightDrawerTab('COGNITIVE');
                       setIsRightDrawerPinned(true);
@@ -2409,12 +2451,14 @@ export default function OSDashboard() {
                         : 'accent-chip'
                     }`}
                   >
-                    <Network className="w-3.5 h-3.5 accent-text" />
+                    <Network className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>Cognitive Graph</span>
-                    <ChevronRight className="w-3 h-3 accent-text" />
+                    <ChevronRight className="w-3 h-3 accent-text" aria-hidden="true" />
                   </button>
 
                   <button
+                    type="button"
+                    aria-pressed={showEdgeVoicePanel}
                     onClick={() => {
                       setShowEdgeVoicePanel(!showEdgeVoicePanel);
                       playSoundEffect('click', soundEnabled);
@@ -2426,11 +2470,13 @@ export default function OSDashboard() {
                     }`}
                     title="MVP 1: Zero-Latency Edge Voice Perception & Full-Duplex Barge-In Interruption Panel"
                   >
-                    <Zap className="w-3.5 h-3.5 accent-text" />
+                    <Zap className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>MVP 1: Edge Voice ({showEdgeVoicePanel ? 'Active' : 'Show'})</span>
                   </button>
 
                   <button
+                    type="button"
+                    aria-pressed={showFoveatedAxPanel}
                     onClick={() => {
                       setShowFoveatedAxPanel(!showFoveatedAxPanel);
                       playSoundEffect('click', soundEnabled);
@@ -2442,11 +2488,13 @@ export default function OSDashboard() {
                     }`}
                     title="MVP 2: Foveated Vision & Accessibility (AX) Tree Fusion Actuator Panel"
                   >
-                    <Scan className="w-3.5 h-3.5 accent-text" />
+                    <Scan className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>MVP 2: Foveated AX ({showFoveatedAxPanel ? 'Active' : 'Show'})</span>
                   </button>
 
                   <button
+                    type="button"
+                    aria-pressed={showDualLoopPanel}
                     onClick={() => {
                       setShowDualLoopPanel(!showDualLoopPanel);
                       playSoundEffect('click', soundEnabled);
@@ -2458,11 +2506,13 @@ export default function OSDashboard() {
                     }`}
                     title="MVP 3: Dual-Loop LangGraph Cognitive Engine & 3-of-5 Consensus Mesh"
                   >
-                    <Network className="w-3.5 h-3.5 accent-text" />
+                    <Network className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>MVP 3: Dual-Loop ({showDualLoopPanel ? 'Active' : 'Show'})</span>
                   </button>
 
                   <button
+                    type="button"
+                    aria-pressed={showPersistentMemoryPanel}
                     onClick={() => {
                       setShowPersistentMemoryPanel(!showPersistentMemoryPanel);
                       playSoundEffect('click', soundEnabled);
@@ -2474,11 +2524,13 @@ export default function OSDashboard() {
                     }`}
                     title="MVP 5: Persistent Local Memory Indexing & Vector Search Subsystem"
                   >
-                    <Database className="w-3.5 h-3.5 accent-text" />
+                    <Database className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>MVP 5: Memory ({showPersistentMemoryPanel ? 'Active' : 'Show'})</span>
                   </button>
 
                   <button
+                    type="button"
+                    aria-pressed={showGuardianConsensusPanel}
                     onClick={() => {
                       setShowGuardianConsensusPanel(!showGuardianConsensusPanel);
                       playSoundEffect('click', soundEnabled);
@@ -2490,11 +2542,13 @@ export default function OSDashboard() {
                     }`}
                     title="MVP 4: 3-of-5 Guardian Consensus Engine & Cryptographic Audit"
                   >
-                    <ShieldCheck className="w-3.5 h-3.5 accent-text" />
+                    <ShieldCheck className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>MVP 4: Guardian ({showGuardianConsensusPanel ? 'Active' : 'Show'})</span>
                   </button>
 
                   <button
+                    type="button"
+                    aria-pressed={showExecutiveSummaryHUD}
                     onClick={() => {
                       setShowExecutiveSummaryHUD(!showExecutiveSummaryHUD);
                       playSoundEffect('click', soundEnabled);
@@ -2506,11 +2560,12 @@ export default function OSDashboard() {
                     }`}
                     title="Toggle Executive Daily Briefing View"
                   >
-                    <FileText className="w-3.5 h-3.5 accent-text" />
+                    <FileText className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>Executive Briefing</span>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => {
                       playSoundEffect('click', soundEnabled);
                       setSettingsOpen(true);
@@ -2518,11 +2573,13 @@ export default function OSDashboard() {
                     className="flex items-center space-x-2 px-3 py-1.5 rounded text-xs font-mono border accent-chip transition-all shadow-sm"
                     title="Open Settings (Alt+S)"
                   >
-                    <SettingsIcon className="w-3.5 h-3.5 accent-text" />
+                    <SettingsIcon className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>Settings</span>
                   </button>
 
                   <button
+                    type="button"
+                    aria-pressed={showAllModules}
                     onClick={() => {
                       playSoundEffect('click', soundEnabled);
                       setShowAllModules((v) => !v);
@@ -2532,7 +2589,7 @@ export default function OSDashboard() {
                     }`}
                     title="Toggle all modules"
                   >
-                    <Columns className="w-3.5 h-3.5 accent-text" />
+                    <Columns className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                     <span>{showAllModules ? 'Core modules only' : 'Show all modules'}</span>
                   </button>
                 </div>
@@ -2544,7 +2601,7 @@ export default function OSDashboard() {
                 <div className="bento-inner-panel bg-[#050508] p-3 border border-white/5 flex flex-col justify-between space-y-1">
                   <div className="flex items-center justify-between text-gray-500 text-[10px]">
                     <span>CPU / RAM LOAD</span>
-                    <Cpu className="w-3.5 h-3.5 accent-text" />
+                    <Cpu className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                   </div>
                   <div className="flex items-baseline justify-between">
                     <span className="text-white font-bold text-sm">{stats.cpuLoadPercent}% CPU</span>
@@ -2557,7 +2614,7 @@ export default function OSDashboard() {
                 <div className="bento-inner-panel bg-[#050508] p-3 border border-white/5 flex flex-col justify-between space-y-1">
                   <div className="flex items-center justify-between text-gray-500 text-[10px]">
                     <span>NATS JETSTREAM BUS</span>
-                    <Zap className="w-3.5 h-3.5 accent-text" />
+                    <Zap className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                   </div>
                   <div className="flex items-baseline justify-between">
                     <span className="accent-text font-bold text-sm">{stats.natsMessageRateSec} msgs/s</span>
@@ -2568,7 +2625,7 @@ export default function OSDashboard() {
                 <div className="bento-inner-panel bg-[#050508] p-3 border border-white/5 flex flex-col justify-between space-y-1">
                   <div className="flex items-center justify-between text-gray-500 text-[10px]">
                     <span>LATENCY BOUNDS</span>
-                    <Activity className="w-3.5 h-3.5 accent-text" />
+                    <Activity className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                   </div>
                   <div className="flex items-baseline justify-between">
                     <span className="accent-text font-bold text-sm">P50: {stats.totalP50LatencyMs}ms</span>
@@ -2579,7 +2636,7 @@ export default function OSDashboard() {
                 <div className="bento-inner-panel bg-[#050508] p-3 border border-white/5 flex flex-col justify-between space-y-1">
                   <div className="flex items-center justify-between text-gray-500 text-[10px]">
                     <span>GUARDIAN MESH</span>
-                    <ShieldCheck className="w-3.5 h-3.5 accent-text" />
+                    <ShieldCheck className="w-3.5 h-3.5 accent-text" aria-hidden="true" />
                   </div>
                   <div className="flex items-baseline justify-between">
                     <span className="accent-text font-bold text-sm">3-of-5 ACTIVE</span>
@@ -2591,10 +2648,10 @@ export default function OSDashboard() {
               {/* Active Intent / Latest Output Summary if present */}
               {/* Corner Math: Programmatically enforced with bento-inner-panel using calc(var(--bento-outer-radius) - var(--bento-padding)) */}
               {cognitiveState && (
-                <div className="bento-inner-panel bg-[#050508] p-3 border accent-border text-xs font-mono space-y-2">
+                <div aria-live="polite" className="bento-inner-panel bg-[#050508] p-3 border accent-border text-xs font-mono space-y-2">
                   <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
                     <span className="accent-text font-bold flex items-center space-x-1.5">
-                      <Layers className="w-3.5 h-3.5" />
+                      <Layers className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Active Execution Plan Context</span>
                     </span>
                     <span className="text-[10px] text-gray-400">
@@ -2991,6 +3048,7 @@ export default function OSDashboard() {
               }
             })}
           </GridLayout>
+          </section>
         )}
 
         {/* VIEW 2: ENTERPRISE BLUEPRINT & SPEC SPECIFICATION */}

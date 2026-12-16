@@ -663,6 +663,8 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
       {/* Wake Word Toast Notification */}
       {wakeWordToast.active && (
         <div
+          role="status"
+          aria-live="polite"
           className="mb-4 px-3.5 py-2.5 rounded border flex items-center justify-between animate-pulse transition-all shadow-md"
           style={{
             backgroundColor: `${getHudIndicatorColor()}12`,
@@ -671,6 +673,7 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
         >
           <div className="flex items-center space-x-2.5">
             <span
+              aria-hidden="true"
               className="w-2 h-2 rounded-full animate-ping"
               style={{ backgroundColor: getHudIndicatorColor() }}
             />
@@ -682,10 +685,12 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
             </span>
           </div>
           <button
+            type="button"
+            aria-label="Dismiss wake word alert"
             onClick={() => setWakeWordToast({ active: false, message: '' })}
             className="text-gray-400 hover:text-white"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       )}
@@ -699,45 +704,49 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
             
             <button
               type="button"
+              aria-pressed={hudMode === 'CHAT'}
               onClick={() => { setHudMode('CHAT'); playSoundEffect('click', soundEnabled); }}
               className={`px-3 py-1.5 rounded transition-all flex items-center space-x-1.5 font-bold ${
                 hudMode === 'CHAT' ? 'bg-cyan-950/60 text-cyan-300 border border-cyan-500/40 shadow-sm' : 'text-gray-400 hover:text-white'
               }`}
             >
-              <Zap className="w-3.5 h-3.5 text-cyan-400" />
+              <Zap className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
               <span>Chat &amp; NLU</span>
             </button>
 
             <button
               type="button"
+              aria-pressed={hudMode === 'TERMINAL'}
               onClick={() => { setHudMode('TERMINAL'); playSoundEffect('click', soundEnabled); }}
               className={`px-3 py-1.5 rounded transition-all flex items-center space-x-1.5 font-bold ${
                 hudMode === 'TERMINAL' ? 'bg-amber-950/60 text-amber-300 border border-amber-500/40 shadow-sm' : 'text-gray-400 hover:text-white'
               }`}
             >
-              <Terminal className="w-3.5 h-3.5 text-amber-400" />
+              <Terminal className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
               <span>Shell Console</span>
             </button>
 
             <button
               type="button"
+              aria-pressed={hudMode === 'AGENT'}
               onClick={() => { setHudMode('AGENT'); playSoundEffect('click', soundEnabled); }}
               className={`px-3 py-1.5 rounded transition-all flex items-center space-x-1.5 font-bold ${
                 hudMode === 'AGENT' ? 'bg-purple-950/60 text-purple-300 border border-purple-500/40 shadow-sm' : 'text-gray-400 hover:text-white'
               }`}
             >
-              <Compass className="w-3.5 h-3.5 text-purple-400" />
+              <Compass className="w-3.5 h-3.5 text-purple-400" aria-hidden="true" />
               <span>Web Browser</span>
             </button>
 
             <button
               type="button"
+              aria-pressed={hudMode === 'SECURITY'}
               onClick={() => { setHudMode('SECURITY'); playSoundEffect('click', soundEnabled); }}
               className={`px-3 py-1.5 rounded transition-all flex items-center space-x-1.5 font-bold ${
                 hudMode === 'SECURITY' ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-500/40 shadow-sm' : 'text-gray-400 hover:text-white'
               }`}
             >
-              <Lock className="w-3.5 h-3.5 text-emerald-400" />
+              <Lock className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
               <span>Identity Sec</span>
             </button>
           </div>
@@ -747,6 +756,7 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
             {speechSupported && isVoiceEnabled && (
               <button
                 type="button"
+                aria-pressed={isWakeWordEnabled}
                 onClick={handleToggleWakeWord}
                 className={`flex items-center space-x-1.5 px-2.5 py-1 rounded text-[10px] font-mono transition-all border ${
                   isWakeWordEnabled
@@ -755,7 +765,7 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
                 }`}
                 title={isWakeWordEnabled ? 'Wake word active' : 'Wake word off'}
               >
-                <Ear className={`w-3 h-3 ${isWakeWordEnabled ? 'text-cyan-400 animate-pulse' : 'text-gray-500'}`} />
+                <Ear className={`w-3 h-3 ${isWakeWordEnabled ? 'text-cyan-400 animate-pulse' : 'text-gray-500'}`} aria-hidden="true" />
                 <span>Wake: "Jarvis"</span>
               </button>
             )}
@@ -800,6 +810,7 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
             
             <textarea
               ref={resolvedInputRef}
+              aria-label="Command input"
               value={inputText}
               onChange={(e) => {
                 setInputText(e.target.value);
@@ -843,6 +854,8 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
               {speechSupported && isVoiceEnabled && (
                 <button
                   type="button"
+                  aria-label={isListening ? 'Stop voice listening' : 'Start voice listening'}
+                  aria-pressed={isListening}
                   onClick={toggleListening}
                   disabled={isProcessing}
                   className={`p-1.5 rounded transition-all border ${
@@ -852,13 +865,14 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
                   }`}
                   title={isListening ? 'Stop manual listening' : 'Start mic speech capture'}
                 >
-                  <Mic className="w-4 h-4" />
+                  <Mic className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
 
               {/* Execution Submission Button */}
               <button
                 type="button"
+                aria-label="Execute command"
                 onClick={handleSubmit}
                 disabled={isProcessing || !inputText.trim()}
                 className="px-3.5 py-1.5 disabled:opacity-40 text-slate-950 font-extrabold rounded text-xs flex items-center space-x-1.5 shadow-md transition-all cursor-pointer font-sans"
@@ -866,7 +880,7 @@ export const VoiceCommandInput: React.FC<VoiceCommandInputProps> = ({
                   backgroundColor: getHudIndicatorColor(),
                 }}
               >
-                <Send className="w-3.5 h-3.5" />
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Execute</span>
               </button>
             </div>

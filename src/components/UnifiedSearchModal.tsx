@@ -50,16 +50,24 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
   );
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
-      setTimeout(() => inputRef.current?.focus(), 50);
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      const timer = setTimeout(() => inputRef.current?.focus(), 50);
       playSoundEffect('click', soundEnabled);
+      return () => clearTimeout(timer);
     } else {
       setQuery('');
       setSelectedIndex(0);
+      if (previousFocusRef.current) {
+        previousFocusRef.current.focus();
+        previousFocusRef.current = null;
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, soundEnabled]);
 
   useEffect(() => {
     const res = unifiedSearchIndex.search(query, selectedCategory);
@@ -67,15 +75,34 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
     setSelectedIndex(0);
   }, [query, selectedCategory]);
 
-  // Keyboard navigation
+  // Keyboard navigation + focus trap within [role="dialog"]
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isOpen) return;
 
-      if (e.key === 'Escape') {
-        onClose();
-        e.preventDefault();
-      } else if (e.key === 'ArrowDown') {
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length > 0) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey) {
+            if (document.activeElement === first || !dialogRef.current.contains(document.activeElement)) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else if (document.activeElement === last || !dialogRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowDown') {
         setSelectedIndex(prev => Math.min(searchResult.results.length - 1, prev + 1));
         e.preventDefault();
       } else if (e.key === 'ArrowUp') {
@@ -89,7 +116,7 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, { passive: false });
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, searchResult, selectedIndex]);
 
@@ -143,15 +170,22 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-16 sm:pt-24 px-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center pt-16 sm:pt-24 px-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+      onClick={onClose}
+    >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Unified Command Search"
         className="w-full max-w-2xl bg-[#0a0a0f] border border-cyan-500/40 rounded-lg shadow-[0_0_50px_rgba(6,182,212,0.25)] overflow-hidden font-mono flex flex-col max-h-[80vh]"
         onClick={e => e.stopPropagation()}
       >
         {/* Search Input Header */}
         <div className="p-3.5 border-b border-cyan-500/30 bg-black/40 flex items-center space-x-3">
           <div className="flex items-center space-x-2 shrink-0">
-            <Command className="w-5 h-5 text-cyan-400 animate-pulse" />
+            <Command className="w-5 h-5 text-cyan-400 animate-pulse" aria-hidden="true" />
             <span className="text-[10px] bg-cyan-950 text-cyan-300 border border-cyan-500/40 px-1.5 py-0.5 rounded uppercase font-bold hidden sm:inline-block">
               Quick Launcher
             </span>
@@ -159,6 +193,7 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
           <input
             ref={inputRef}
             type="text"
+            aria-label="Search actions, commands, blueprints, and macros"
             value={query}
             onChange={e => setQuery(e.target.value)}
             placeholder="Type to search actions, switch views, run commands, or scrub artifacts..."
@@ -166,10 +201,12 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
           />
           {query && (
             <button
+              type="button"
+              aria-label="Clear search query"
               onClick={() => setQuery('')}
               className="text-gray-400 hover:text-white text-xs p-1"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           )}
           <div className="hidden sm:flex items-center space-x-1 shrink-0 text-[10px] text-gray-400">
@@ -184,6 +221,8 @@ export const UnifiedSearchModal: React.FC<UnifiedSearchModalProps> = ({
             {categories.map(cat => (
               <button
                 key={cat.id}
+                type="button"
+                aria-pressed={selectedCategory === cat.id}
                 onClick={() => {
                   setSelectedCategory(cat.id);
                   playSoundEffect('click', soundEnabled);

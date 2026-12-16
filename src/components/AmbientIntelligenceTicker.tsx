@@ -55,11 +55,11 @@ export const AmbientIntelligenceTicker: React.FC = () => {
       >
         <div className="flex items-center space-x-3 overflow-hidden">
           <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-cyan-950/70 border border-cyan-500/50 text-cyan-200 font-bold shrink-0">
-            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+            <span aria-hidden="true" className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
             <span>JARVIS AMBIENT AI</span>
           </div>
 
-          <div className="flex items-center space-x-2 truncate">
+          <div role="status" aria-live="polite" aria-atomic="true" className="flex items-center space-x-2 truncate">
             <span className={`px-2 py-0.5 rounded border text-[10px] font-bold shrink-0 ${current.color}`}>
               {current.category}
             </span>

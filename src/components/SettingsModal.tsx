@@ -65,13 +65,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [importStatus, setImportStatus] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  // Close on Escape if not recording hotkeys
+  // Focus first control on open, restore trigger focus on close
+  useEffect(() => {
+    if (isOpen) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      const timer = setTimeout(() => {
+        const firstFocusable = dialogRef.current?.querySelector<HTMLElement>(
+          'input:not([disabled]):not([type="hidden"]), select:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        firstFocusable?.focus();
+      }, 40);
+      return () => clearTimeout(timer);
+    } else if (previousFocusRef.current) {
+      previousFocusRef.current.focus();
+      previousFocusRef.current = null;
+    }
+  }, [isOpen]);
+
+  // Focus trap + hotkey recording handler
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (recordingHotkeyField) {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
+
+        if (e.key === 'Escape') {
+          setRecordingHotkeyField(null);
+          return;
+        }
 
         let combo = '';
         if (e.ctrlKey) combo += 'Ctrl+';
@@ -104,18 +129,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         return;
       }
 
-      if (e.key === 'Escape' && isOpen && !recordingHotkeyField) {
-        onClose();
+      if (e.key === 'Tab' && isOpen && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length > 0) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey) {
+            if (document.activeElement === first || !dialogRef.current.contains(document.activeElement)) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else if (document.activeElement === last || !dialogRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
       }
     };
 
     if (isOpen) {
-      window.addEventListener('keydown', handleKeyDown);
+      window.addEventListener('keydown', handleKeyDown, { capture: true, passive: false });
     }
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown, { capture: true });
     };
-  }, [isOpen, recordingHotkeyField, settings, onUpdateSettings, onClose]);
+  }, [isOpen, recordingHotkeyField, settings, onUpdateSettings]);
 
   if (!isOpen) return null;
 
@@ -175,8 +217,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+      onClick={onClose}
+    >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="JARVIS System Configuration"
+        onClick={(e) => e.stopPropagation()}
         className="bg-[#08080c] border border-cyan-500/40 rounded-sm w-full max-w-4xl max-h-[90vh] shadow-[0_0_50px_rgba(34,211,238,0.2)] flex flex-col overflow-hidden text-gray-200 font-sans"
         style={{
           boxShadow: `0 0 50px ${currentPalette.accentHex}25`
@@ -192,7 +242,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 color: currentPalette.accentHex
               }}
             >
-              <Settings className="w-4 h-4 animate-spin-slow" />
+              <Settings className="w-4 h-4 animate-spin-slow" aria-hidden="true" />
             </div>
             <div>
               <div className="flex items-center space-x-2">
@@ -211,27 +261,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <div className="flex items-center space-x-2">
             <button
+              type="button"
               onClick={() => exportConfigFile(settings)}
               className="hidden sm:flex items-center space-x-1 px-2.5 py-1.5 rounded-sm bg-[#050508] hover:bg-cyan-950/40 border border-cyan-500/30 text-cyan-300 text-xs font-mono transition-all"
               title="Download current settings as config.json"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Export config.json</span>
             </button>
 
             <button
+              type="button"
+              aria-label="Close Settings"
               onClick={onClose}
               className="p-1.5 rounded-sm bg-[#050508] hover:bg-red-950/40 border border-white/10 hover:border-red-500/40 text-gray-400 hover:text-red-300 transition-all"
               title="Close Settings (Esc)"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>
 
         {/* Tab Navigation Ribbon */}
-        <div className="flex items-center space-x-1 px-4 py-2 bg-[#050508] border-b border-white/5 font-mono text-xs overflow-x-auto shrink-0">
+        <div role="tablist" aria-label="Configuration sections" className="flex items-center space-x-1 px-4 py-2 bg-[#050508] border-b border-white/5 font-mono text-xs overflow-x-auto shrink-0">
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'AI'}
             onClick={() => setActiveTab('AI')}
             className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-sm transition-all whitespace-nowrap ${
               activeTab === 'AI'
@@ -239,11 +295,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 : 'text-gray-400 hover:text-gray-200'
             }`}
           >
-            <Cpu className="w-3.5 h-3.5 text-cyan-400" />
+            <Cpu className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
             <span>AI Provider</span>
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'THEME'}
             onClick={() => setActiveTab('THEME')}
             className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-sm transition-all whitespace-nowrap ${
               activeTab === 'THEME'
@@ -251,11 +310,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 : 'text-gray-400 hover:text-gray-200'
             }`}
           >
-            <Palette className="w-3.5 h-3.5 text-cyan-400" />
+            <Palette className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
             <span>Theme &amp; Colors</span>
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'VOICE'}
             onClick={() => setActiveTab('VOICE')}
             className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-sm transition-all whitespace-nowrap ${
               activeTab === 'VOICE'
@@ -263,11 +325,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 : 'text-gray-400 hover:text-gray-200'
             }`}
           >
-            <Mic className="w-3.5 h-3.5 text-cyan-400" />
+            <Mic className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
             <span>Voice &amp; Audio</span>
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'HOTKEYS'}
             onClick={() => setActiveTab('HOTKEYS')}
             className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-sm transition-all whitespace-nowrap ${
               activeTab === 'HOTKEYS'
@@ -275,11 +340,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 : 'text-gray-400 hover:text-gray-200'
             }`}
           >
-            <Keyboard className="w-3.5 h-3.5 text-cyan-400" />
+            <Keyboard className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
             <span>Hotkeys &amp; Controls</span>
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'TOOLBOX'}
             onClick={() => setActiveTab('TOOLBOX')}
             className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-sm transition-all whitespace-nowrap ${
               activeTab === 'TOOLBOX'
@@ -287,11 +355,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 : 'text-gray-400 hover:text-gray-200'
             }`}
           >
-            <Wand2 className="w-3.5 h-3.5 text-cyan-400" />
+            <Wand2 className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
             <span>Advanced Toolbox</span>
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'STARTUP'}
             onClick={() => setActiveTab('STARTUP')}
             className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-sm transition-all whitespace-nowrap ${
               activeTab === 'STARTUP'
@@ -299,11 +370,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 : 'text-gray-400 hover:text-gray-200'
             }`}
           >
-            <Power className="w-3.5 h-3.5 text-cyan-400" />
+            <Power className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
             <span>Startup &amp; System</span>
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'CONFIG'}
             onClick={() => setActiveTab('CONFIG')}
             className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-sm transition-all whitespace-nowrap ${
               activeTab === 'CONFIG'
@@ -311,7 +385,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 : 'text-gray-400 hover:text-gray-200'
             }`}
           >
-            <FileCode className="w-3.5 h-3.5 text-cyan-400" />
+            <FileCode className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
             <span>config.json Sync</span>
           </button>
         </div>

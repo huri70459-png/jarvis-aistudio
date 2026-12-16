@@ -3,10 +3,24 @@ import { useJarvisStore } from '../stores/jarvisStore';
 import { playSoundEffect } from '../utils/soundEffects';
 
 export interface UseGlobalHotkeysOptions {
-  /** Optional callback to dismiss component-local overlays/drawers on Escape. */
-  onEscape?: () => void;
+  /**
+   * Optional callback to dismiss component-local overlays/drawers on Escape.
+   * Return `true` if a local overlay was closed so lower-priority modals stay untouched.
+   */
+  onEscape?: () => boolean | void;
   /** Whether subtle Web Audio click feedback is enabled. Defaults to true. */
   soundEnabled?: boolean;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
 }
 
 /**
@@ -14,7 +28,9 @@ export interface UseGlobalHotkeysOptions {
  *
  * - Cmd/Ctrl + K : Opens Unified Search (`setUnifiedSearchOpen(true)`)
  * - Cmd/Ctrl + / : Opens Shortcut Guide (`setShortcutGuideOpen(true)`)
- * - Escape       : Dismisses all open modals, drawers, and active dock tools
+ * - Alt + S      : Toggles Settings Modal (`setSettingsOpen(!isSettingsOpen)`)
+ * - Escape       : Closes the TOPMOST open modal/overlay only
+ *                  (search > settings > security > aiDeck > notifications > local/toolbox > guide > drawer)
  */
 export function useGlobalHotkeys(options: UseGlobalHotkeysOptions = {}): void {
   const { onEscape, soundEnabled = true } = options;
@@ -23,8 +39,9 @@ export function useGlobalHotkeys(options: UseGlobalHotkeysOptions = {}): void {
     const handleKeyDown = (event: KeyboardEvent): void => {
       const hasPrimaryModifier = event.metaKey || event.ctrlKey;
       const keyLower = event.key.toLowerCase();
+      const editable = isEditableTarget(event.target);
 
-      // Cmd/Ctrl + K -> Open Unified Search
+      // Cmd/Ctrl + K -> Open Unified Search (works even inside inputs)
       if (hasPrimaryModifier && !event.altKey && keyLower === 'k') {
         event.preventDefault();
         useJarvisStore.getState().setUnifiedSearchOpen(true);
@@ -32,7 +49,7 @@ export function useGlobalHotkeys(options: UseGlobalHotkeysOptions = {}): void {
         return;
       }
 
-      // Cmd/Ctrl + / -> Open Shortcut Guide
+      // Cmd/Ctrl + / -> Open Shortcut Guide (works even inside inputs)
       if (
         hasPrimaryModifier &&
         !event.altKey &&
@@ -44,25 +61,81 @@ export function useGlobalHotkeys(options: UseGlobalHotkeysOptions = {}): void {
         return;
       }
 
-      // Escape -> Close all open store modals, drawers, and dock overlays
-      if (event.key === 'Escape') {
+      // Alt + S -> Toggle Settings Modal (matches button title hint "Open Settings (Alt+S)")
+      if (event.altKey && !hasPrimaryModifier && keyLower === 's') {
         event.preventDefault();
         const store = useJarvisStore.getState();
-        store.setUnifiedSearchOpen(false);
-        store.setShortcutGuideOpen(false);
-        store.setSecurityMeshOpen(false);
-        store.setSettingsOpen(false);
-        store.setAiCapabilitiesOpen(false);
-        store.setConsolidatedNotificationOpen(false);
-        store.setuserDeveloperGuideOpen(false);
-        store.setActiveDrawer('none');
-        store.setDockActiveTool(null);
-        onEscape?.();
+        store.setSettingsOpen(!store.isSettingsOpen);
         playSoundEffect('click', soundEnabled);
+        return;
       }
+
+      // Escape -> Close TOPMOST open modal/overlay only (search > settings > toolbox > guide)
+      if (event.key === 'Escape') {
+        const store = useJarvisStore.getState();
+
+        if (store.isUnifiedSearchOpen) {
+          event.preventDefault();
+          store.setUnifiedSearchOpen(false);
+          playSoundEffect('click', soundEnabled);
+          return;
+        }
+        if (store.isSettingsOpen) {
+          event.preventDefault();
+          store.setSettingsOpen(false);
+          playSoundEffect('click', soundEnabled);
+          return;
+        }
+        if (store.isSecurityMeshOpen) {
+          event.preventDefault();
+          store.setSecurityMeshOpen(false);
+          playSoundEffect('click', soundEnabled);
+          return;
+        }
+        if (store.isAiCapabilitiesOpen) {
+          event.preventDefault();
+          store.setAiCapabilitiesOpen(false);
+          playSoundEffect('click', soundEnabled);
+          return;
+        }
+        if (store.isConsolidatedNotificationOpen) {
+          event.preventDefault();
+          store.setConsolidatedNotificationOpen(false);
+          playSoundEffect('click', soundEnabled);
+          return;
+        }
+        if (onEscape?.()) {
+          event.preventDefault();
+          playSoundEffect('click', soundEnabled);
+          return;
+        }
+        if (store.isShortcutGuideOpen) {
+          event.preventDefault();
+          store.setShortcutGuideOpen(false);
+          playSoundEffect('click', soundEnabled);
+          return;
+        }
+        if (store.isUserDeveloperGuideOpen) {
+          event.preventDefault();
+          store.setuserDeveloperGuideOpen(false);
+          playSoundEffect('click', soundEnabled);
+          return;
+        }
+        if (store.activeDrawer !== 'none' || store.dockActiveTool !== null) {
+          event.preventDefault();
+          store.setActiveDrawer('none');
+          store.setDockActiveTool(null);
+          playSoundEffect('click', soundEnabled);
+          return;
+        }
+        return;
+      }
+
+      // Ignore any other non-Cmd/Ctrl shortcuts while typing in editable elements
+      if (editable) return;
     };
 
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, { passive: false });
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };

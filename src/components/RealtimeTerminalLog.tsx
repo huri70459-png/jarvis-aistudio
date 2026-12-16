@@ -734,6 +734,8 @@ export const RealtimeTerminalLog: React.FC<RealtimeTerminalLogProps> = ({
         {['ALL', 'PERCEPTION', 'COGNITIVE', 'GUARDIAN', 'SECURITY', 'EXECUTION', 'HEARTBEAT'].map((source) => (
           <button
             key={source}
+            type="button"
+            aria-pressed={filterSource === source}
             onClick={() => setFilterSource(source)}
             className={`px-2 py-0.5 rounded border transition-colors ${
               filterSource === source
@@ -749,6 +751,9 @@ export const RealtimeTerminalLog: React.FC<RealtimeTerminalLogProps> = ({
       {/* Warp Blocks Output Workspace Container */}
       <div
         ref={logContainerRef}
+        role="log"
+        aria-live="polite"
+        aria-label="Terminal execution log"
         className="h-80 overflow-y-auto bg-[#020204] border border-white/5 rounded-md p-3 space-y-3 font-mono select-text scroll-smooth"
       >
         {filteredBlocks.length === 0 ? (
