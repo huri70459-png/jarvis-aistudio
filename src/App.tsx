@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, Reorder } from 'motion/react';
 import { CognitiveState, SystemStats, CommandHistoryItem, UserMacro, JarvisSettings } from './types';
 import { HeaderNav } from './components/HeaderNav';
+import { JarvisLandingPage } from './landing/JarvisLandingPage';
 import { ArcReactorCanvas } from './components/ArcReactorCanvas';
 import { VoiceCommandInput } from './components/VoiceCommandInput';
 import { CognitiveGraphViewer } from './components/CognitiveGraphViewer';
@@ -669,6 +670,8 @@ export default function App() {
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [browserInitialUrl, setBrowserInitialUrl] = useState('about:blank');
 
+  const [showLandingPage, setShowLandingPage] = useState<boolean>(true);
+  const [skipLandingBoot, setSkipLandingBoot] = useState<boolean>(false);
   const [activeView, setActiveView] = useState<'HUD' | 'BLUEPRINT' | 'STRATEGY'>(() => settings.startup.defaultView || 'HUD');
   const [isProcessing, setIsProcessing] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -1562,6 +1565,19 @@ export default function App() {
   const showLeftDrawer = isLeftDrawerOpen || isLeftDrawerPinned;
   const showRightDrawer = isRightDrawerOpen || isRightDrawerPinned;
 
+  if (showLandingPage) {
+    return (
+      <JarvisLandingPage
+        skipBoot={skipLandingBoot}
+        onEnterCommandCore={() => {
+          setSkipLandingBoot(true);
+          setShowLandingPage(false);
+          setActiveView('HUD');
+        }}
+      />
+    );
+  }
+
   return (
     <div
       className={`min-h-screen ${
@@ -1581,6 +1597,10 @@ export default function App() {
       <HeaderNav
         activeView={activeView}
         setActiveView={setActiveView}
+        onOpenLandingPage={() => {
+          setSkipLandingBoot(true);
+          setShowLandingPage(true);
+        }}
         stats={stats}
         isMuted={isMuted}
         setIsMuted={setIsMuted}

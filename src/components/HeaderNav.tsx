@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { SystemStats, JarvisSettings } from '../types';
-import { Cpu, HardDrive, Activity, ShieldCheck, Volume2, VolumeX, AlertTriangle, FileText, Terminal, Radio, Settings, Sparkles, Zap, Scan, Network, Database, Code2, Sliders, Brain, Users, Keyboard, BookOpen, ChevronDown, Eye, Layers, Shield, Wand2, Search, Bell, Columns } from 'lucide-react';
+import { Cpu, HardDrive, Activity, ShieldCheck, Volume2, VolumeX, AlertTriangle, FileText, Terminal, Radio, Settings, Sparkles, Zap, Scan, Network, Database, Code2, Sliders, Brain, Users, Keyboard, BookOpen, ChevronDown, Eye, Layers, Shield, Wand2, Search, Bell, Columns, Home } from 'lucide-react';
 import { playSoundEffect } from '../utils/soundEffects';
 import { COLOR_PALETTES } from '../utils/settingsManager';
 
@@ -59,6 +59,7 @@ interface HeaderNavProps {
   onToggleAiDeck?: () => void;
   isSplitViewEnabled?: boolean;
   onToggleSplitView?: () => void;
+  onOpenLandingPage?: () => void;
 }
 
 export const HeaderNav: React.FC<HeaderNavProps> = ({
@@ -116,6 +117,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   onToggleAiDeck,
   isSplitViewEnabled = false,
   onToggleSplitView,
+  onOpenLandingPage,
 }) => {
   const currentPalette = COLOR_PALETTES[settings?.theme?.palette || 'cyan'] || COLOR_PALETTES.cyan;
   const isAmoled = settings?.theme?.mode === 'amoled';
@@ -222,6 +224,23 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
 
         {/* Center View Selector Tabs - Fluent UI Acrylic Pivot Tab Styling */}
         <div className={`flex items-center p-1 rounded-lg border shrink-0 backdrop-blur-md transition-all ${isLight ? 'bg-slate-200/80 border-slate-300 shadow-sm' : 'bg-[#0a0a0f]/90 border-white/10 shadow-lg'}`}>
+          {onOpenLandingPage && (
+            <button
+              onClick={() => {
+                onOpenLandingPage();
+                playSoundEffect('click', soundEnabled);
+              }}
+              aria-label="Open Mark III Landing Page"
+              className={`flex items-center space-x-2 px-3.5 py-2 rounded-md text-xs font-semibold transition-all duration-200 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                isLight
+                  ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-300/50 border-b-2 border-transparent'
+                  : 'text-gray-300 hover:text-white hover:bg-white/5 border-b-2 border-transparent'
+              }`}
+            >
+              <Home className="w-3.5 h-3.5 text-rose-400" />
+              <span className="whitespace-nowrap">Mark III</span>
+            </button>
+          )}
           <button
             onClick={() => {
               setActiveView('HUD');
