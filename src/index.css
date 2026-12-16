@@ -365,7 +365,7 @@ dialog,
   background: color-mix(in oklab, var(--jarvis-primary) 18%, transparent);
   box-shadow: 0 0 12px color-mix(in oklab, var(--jarvis-primary) 30%, transparent);
 }
-:where(button, a, input, [tabindex]):focus-visible {
+:where(button, a, input, textarea, select, [tabindex]):focus-visible {
   outline: 2px solid var(--jarvis-primary);
   outline-offset: 2px;
 }

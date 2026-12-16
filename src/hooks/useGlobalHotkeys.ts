@@ -62,7 +62,7 @@ export function useGlobalHotkeys(options: UseGlobalHotkeysOptions = {}): void {
       }
 
       // Alt + S -> Toggle Settings Modal (matches button title hint "Open Settings (Alt+S)")
-      if (event.altKey && !hasPrimaryModifier && keyLower === 's') {
+      if (event.altKey && !hasPrimaryModifier && !event.repeat && keyLower === 's') {
         event.preventDefault();
         const store = useJarvisStore.getState();
         store.setSettingsOpen(!store.isSettingsOpen);

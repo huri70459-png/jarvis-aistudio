@@ -190,7 +190,6 @@ const WIDGET_TIER: Record<string, 'primary' | 'secondary' | 'advanced'> = {
   zeroTrust: 'primary', systemOptimizer: 'advanced', guardianConsensus: 'secondary',
   executiveSummary: 'primary',
 };
-const PRIMARY_IDS = Object.keys(WIDGET_TIER).filter((k) => WIDGET_TIER[k] === 'primary');
 
 const BentoWidget = ({ id, span, onResize, isExpanded, children }: BentoWidgetProps) => {
   const [showExportMenu, setShowExportMenu] = useState(false);
@@ -771,6 +770,13 @@ export default function OSDashboard() {
   });
 
   const [showAllModules, setShowAllModules] = useState(false);
+  const visibleOrder = showAllModules
+    ? widgetOrder
+    : widgetOrder.filter(
+        (id) =>
+          WIDGET_TIER[id] === 'primary' ||
+          ['mcpClientBridge', 'opaGovernance', 'executiveSummary'].includes(id)
+      );
 
   useEffect(() => {
     localStorage.setItem('jarvis_widget_order', JSON.stringify(widgetOrder));
@@ -2797,12 +2803,7 @@ export default function OSDashboard() {
               </div>
             )}
 
-            {(showAllModules
-              ? widgetOrder
-              : widgetOrder.filter(
-                  (id) => PRIMARY_IDS.includes(id) || id === 'opaGovernance',
-                )
-            ).map((id) => {
+            {visibleOrder.map((id) => {
               switch (id) {
                 case 'edgeVoice':
                   return showEdgeVoicePanel ? (
