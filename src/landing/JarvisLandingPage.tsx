@@ -47,7 +47,6 @@ import {
 } from './logic/jarvisCommands';
 import {
   JARVIS_THEME_PRESETS,
-  applyJarvisCssVars,
   useLandingJarvisStore,
   type ThemePreset,
 } from './store/landingStore';
@@ -112,10 +111,6 @@ export function JarvisLandingPage({
   useEffect(() => {
     suitStateRef.current = suitState;
   }, [suitState]);
-
-  useEffect(() => {
-    applyJarvisCssVars(primaryColor);
-  }, [primaryColor]);
 
   const handleThemePresetSelect = useCallback((preset: ThemePreset) => {
     playJarvisCue('palette', suitStateRef.current.audioEnabled);

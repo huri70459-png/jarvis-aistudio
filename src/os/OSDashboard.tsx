@@ -54,6 +54,7 @@ import { ConsolidatedNotificationModal } from '../components/ConsolidatedNotific
 import { AmbientIntelligenceTicker } from '../components/AmbientIntelligenceTicker';
 import { MacDock } from '../components/MacDock';
 import { useJarvisStore } from '../stores/jarvisStore';
+import { useThemeStore, type PaletteId } from '../stores/themeStore';
 import { VirtualBrowser } from '../components/toolbox/VirtualBrowser';
 import { SnippingTool } from '../components/toolbox/SnippingTool';
 import { StickyNotes } from '../components/toolbox/StickyNotes';
@@ -712,8 +713,16 @@ export default function OSDashboard() {
     return initListeners();
   }, [initListeners]);
 
-  // Master Settings State with Persistence
-  const [settings, setSettings] = useState<JarvisSettings>(() => loadJarvisSettings());
+  // Master Settings State with Persistence (palette hydrated from canonical themeStore)
+  const themePaletteId = useThemeStore((s) => s.tone.paletteId);
+  const [settings, setSettings] = useState<JarvisSettings>(() => {
+    const loaded = loadJarvisSettings();
+    const activePalette = useThemeStore.getState().tone.paletteId;
+    return {
+      ...loaded,
+      theme: { ...loaded.theme, palette: activePalette },
+    };
+  });
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [browserInitialUrl, setBrowserInitialUrl] = useState('about:blank');
 
@@ -921,21 +930,32 @@ export default function OSDashboard() {
     }
   }, []);
 
-  // Sync theme mode, palette, and shaderTint CSS variables for cohesive OS theming
+  // Keep OS settings.theme.palette aligned whenever canonical themeStore updates
+  useEffect(() => {
+    setSettings((prev) =>
+      prev.theme.palette === themePaletteId
+        ? prev
+        : { ...prev, theme: { ...prev.theme, palette: themePaletteId } }
+    );
+  }, [themePaletteId]);
+
+  // Sync theme mode to DOM and delegate all palette/color CSS vars to canonical themeStore
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.setAttribute('data-theme-mode', settings.theme.mode);
-      document.documentElement.setAttribute('data-theme-palette', settings.theme.palette);
       document.body.setAttribute('data-theme-mode', settings.theme.mode);
-      document.body.setAttribute('data-theme-palette', settings.theme.palette);
     }
+    useThemeStore.getState().applyVars();
     if (currentPalette?.accentHex) {
       setShaderTint(currentPalette.accentHex);
     }
-  }, [settings.theme.mode, settings.theme.palette, currentPalette?.accentHex, setShaderTint]);
+  }, [settings.theme.mode, themePaletteId, currentPalette?.accentHex, setShaderTint]);
 
   // Update Settings Handler
   const handleUpdateSettings = (newSettings: JarvisSettings) => {
+    if (newSettings.theme.palette !== useThemeStore.getState().tone.paletteId) {
+      useThemeStore.getState().setTone(newSettings.theme.palette as PaletteId);
+    }
     setSettings(newSettings);
     saveJarvisSettings(newSettings);
     setIsMuted(!newSettings.voice.ttsEnabled);
@@ -1535,13 +1555,13 @@ export default function OSDashboard() {
   
   const handleAuthorizeAction = (pin: string) => {
     if (pendingSecurityAuth) {
+      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       fetch('/api/telemetry', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: 'AUTH_RESPONSE', authRequestId: pendingSecurityAuth.authRequestId, pin: pin || "0000" })
-      }).catch(e => {
-        // Fallback if we want to send via WS:
-        const ws = new WebSocket(`ws://${window.location.host}/api/telemetry`);
+      }).catch(() => {
+        const ws = new WebSocket(`${wsProto}//${window.location.host}/api/telemetry`);
         ws.onopen = () => {
           ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', authRequestId: pendingSecurityAuth.authRequestId, pin: pin || "0000" }));
           ws.close();
@@ -1554,11 +1574,18 @@ export default function OSDashboard() {
 
   const handleDenyAction = () => {
     if (pendingSecurityAuth) {
-      const ws = new WebSocket(`ws://${window.location.host}/api/telemetry`);
-      ws.onopen = () => {
-        ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', authRequestId: pendingSecurityAuth.authRequestId, pin: "REJECTED" }));
-        ws.close();
-      };
+      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      fetch('/api/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'AUTH_RESPONSE', authRequestId: pendingSecurityAuth.authRequestId, pin: "REJECTED" })
+      }).catch(() => {
+        const ws = new WebSocket(`${wsProto}//${window.location.host}/api/telemetry`);
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', authRequestId: pendingSecurityAuth.authRequestId, pin: "REJECTED" }));
+          ws.close();
+        };
+      });
       setSecurityMeshOpen(false);
       setPendingSecurityAuth(null);
     }

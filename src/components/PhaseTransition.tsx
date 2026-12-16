@@ -1,24 +1,11 @@
 import React, { useEffect } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { useJarvisStore } from '../stores/jarvisStore';
 
 export interface PhaseTransitionProps {
   children: React.ReactNode;
   className?: string;
   /** Triggers the subtle Web Audio system boot chime on mount. Defaults to true. */
   playBootSound?: boolean;
-}
-
-function hexToGlowRgba(hex: string, alpha: number): string {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6) return `rgba(0, 240, 255, ${alpha})`;
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
-    return `rgba(0, 240, 255, ${alpha})`;
-  }
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 /**
@@ -72,14 +59,6 @@ export const PhaseTransition: React.FC<PhaseTransitionProps> = ({
   playBootSound = true,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const shaderTint = useJarvisStore((s) => s.shaderTint);
-
-  // Sync unified shaderTint to CSS custom properties for cohesive OS theming
-  useEffect(() => {
-    if (typeof document === 'undefined' || !shaderTint) return;
-    document.documentElement.style.setProperty('--jarvis-primary', shaderTint);
-    document.documentElement.style.setProperty('--jarvis-glow', hexToGlowRgba(shaderTint, 0.4));
-  }, [shaderTint]);
 
   // Trigger subtle system boot chime on mount
   useEffect(() => {

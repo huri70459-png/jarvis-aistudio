@@ -1517,7 +1517,7 @@ async function startServer() {
   // Setup WebSocket Server for Live Voice Conversations (Live API preview)
   
   
-  const telemetryWss = new WebSocketServer({ server, path: "/api/telemetry" });
+  const telemetryWss = new WebSocketServer({ noServer: true });
   telemetryWss.on("connection", (ws: WebSocket) => {
     telemetryClients.add(ws);
     ws.on("message", (message: string) => {
@@ -1531,11 +1531,34 @@ async function startServer() {
     ws.on("close", () => telemetryClients.delete(ws));
   });
 
-
-  const wss = new WebSocketServer({ server, path: "/live" });
+  const wss = new WebSocketServer({ noServer: true });
 
   // Setup WebSocket Server for Real-time Edge Voice Streaming (Phase 1)
-  const voiceStreamWss = new WebSocketServer({ server, path: "/api/voice/stream" });
+  const voiceStreamWss = new WebSocketServer({ noServer: true });
+
+  // Single upgrade router prevents multiple WebSocketServer instances from aborting each other's handshakes
+  server.on("upgrade", (request, socket, head) => {
+    const pathname = new URL(
+      request.url || "/",
+      `http://${request.headers.host || "localhost"}`
+    ).pathname;
+
+    if (pathname === "/api/telemetry") {
+      telemetryWss.handleUpgrade(request, socket, head, (ws) => {
+        telemetryWss.emit("connection", ws, request);
+      });
+    } else if (pathname === "/live") {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit("connection", ws, request);
+      });
+    } else if (pathname === "/api/voice/stream") {
+      voiceStreamWss.handleUpgrade(request, socket, head, (ws) => {
+        voiceStreamWss.emit("connection", ws, request);
+      });
+    } else {
+      socket.destroy();
+    }
+  });
 
   voiceStreamWss.on("connection", (ws: WebSocket) => {
     console.log("[JARVIS Voice Pipeline] Client connected for edge audio streaming.");

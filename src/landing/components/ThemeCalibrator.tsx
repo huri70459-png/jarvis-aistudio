@@ -48,8 +48,10 @@ export function ThemeCalibrator({
 
       <div className="grid grid-cols-4 gap-2.5">
         {JARVIS_THEME_PRESETS.map((preset) => {
+          const mappedPalette = preset.id === 'gold' ? 'amber' : preset.id;
           const isActive =
-            primaryColor.toLowerCase() === preset.color.toLowerCase();
+            primaryColor.toLowerCase() === preset.color.toLowerCase() ||
+            themeName.toLowerCase() === mappedPalette;
           return (
             <button
               key={preset.id}

@@ -59,7 +59,6 @@ export const VoiceWave: React.FC<VoiceWaveProps> = ({
   const voiceTelemetry = useJarvisStore(
     (s) => s.voiceTelemetry as ExtendedVoiceTelemetry
   );
-  const shaderTint = useJarvisStore((s) => s.shaderTint);
 
   const activeState = normalizeVoiceState(voiceTelemetry, stateOverride);
   const decibelLevel = normalizeDecibelPercent(voiceTelemetry);
@@ -104,11 +103,6 @@ export const VoiceWave: React.FC<VoiceWaveProps> = ({
       className={`flex flex-col gap-2 ${className}`}
       role="status"
       aria-label={`Voice telemetry waveform: ${stateLabel}, ${decibelLevel} decibels`}
-      style={
-        shaderTint
-          ? ({ '--jarvis-primary': shaderTint } as React.CSSProperties)
-          : undefined
-      }
     >
       <div
         className={`flex w-full items-center justify-center gap-1 ${containerHeightClass}`}

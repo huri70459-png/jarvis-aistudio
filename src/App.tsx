@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { useJarvisStore } from './stores/jarvisStore';
+import { useThemeStore } from './stores/themeStore';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PhaseTransition } from './components/PhaseTransition';
 
@@ -24,21 +25,7 @@ export default function App() {
   const setPhase = useJarvisStore((s) => s.setPhase);
 
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    try {
-      const saved = localStorage.getItem('jarvis-theme');
-      if (saved) {
-        const { state } = JSON.parse(saved);
-        if (state?.tone?.primaryColor) {
-          document.documentElement.style.setProperty('--jarvis-primary', state.tone.primaryColor);
-          if (state.tone.glowColor) {
-            document.documentElement.style.setProperty('--jarvis-glow', state.tone.glowColor);
-          }
-        }
-      }
-    } catch {
-      // Ignore malformed persisted theme state
-    }
+    useThemeStore.getState().applyVars();
   }, []);
 
   return (

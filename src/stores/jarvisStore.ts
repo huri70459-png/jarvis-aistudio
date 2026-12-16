@@ -252,24 +252,27 @@ export const useJarvisStore = create<JarvisStoreState>()(
               : 'ws:';
 
           let telemetryWs: WebSocket | null = null;
+          let connectTimer: ReturnType<typeof setTimeout> | null = null;
           let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
           let backoffMs = WS_RECONNECT_BASE_MS;
           let closed = false;
 
           const connect = () => {
-            if (closed) return;
+            if (closed || typeof window === 'undefined') return;
             try {
               telemetryWs = new WebSocket(
-                `${proto}//${typeof window !== 'undefined' ? window.location.host : 'localhost:3000'}/api/telemetry`
+                `${proto}//${window.location.host}/api/telemetry`
               );
-            } catch (err) {
-              console.error('[JARVIS] WS construction failed', err);
+            } catch {
               scheduleReconnect();
               return;
             }
 
             telemetryWs.onopen = () => {
-              console.log('[JARVIS] Telemetry WS connected');
+              if (closed) {
+                telemetryWs?.close();
+                return;
+              }
               backoffMs = WS_RECONNECT_BASE_MS; // reset on success
             };
 
@@ -324,18 +327,17 @@ export const useJarvisStore = create<JarvisStoreState>()(
                     type: 'warn',
                   });
                 }
-              } catch (e) {
+              } catch {
                 // Silently ignore malformed frames — do not crash the store
               }
             };
 
-            telemetryWs.onerror = (err) => {
-              console.error('[JARVIS] WS error', err);
+            telemetryWs.onerror = () => {
+              // Handled cleanly via onclose exponential backoff
             };
 
             telemetryWs.onclose = () => {
               if (!closed) {
-                console.warn('[JARVIS] WS closed, reconnecting in', backoffMs, 'ms');
                 scheduleReconnect();
               }
             };
@@ -350,19 +352,34 @@ export const useJarvisStore = create<JarvisStoreState>()(
             }, backoffMs);
           };
 
-          connect();
+          // Defer initial connect slightly so React StrictMode double-mount cancels cleanly before opening a socket
+          connectTimer = setTimeout(() => {
+            connectTimer = null;
+            connect();
+          }, 50);
 
           // ----- Memory stats poll -----
           const memoryInterval = setInterval(() => {
             set({ memoryStats: persistentMemoryEngine.getMemoryStats() });
           }, 3000);
 
-          // ----- Cleanup (was missing WS close in v1) -----
+          // ----- Cleanup (StrictMode-safe) -----
           return () => {
             closed = true;
+            if (connectTimer) clearTimeout(connectTimer);
             if (reconnectTimer) clearTimeout(reconnectTimer);
-            if (telemetryWs && telemetryWs.readyState !== WebSocket.CLOSED) {
-              telemetryWs.close();
+            if (telemetryWs) {
+              const ws = telemetryWs;
+              ws.onmessage = null;
+              ws.onerror = null;
+              ws.onclose = null;
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.onopen = null;
+                ws.close();
+              } else if (ws.readyState === WebSocket.CONNECTING) {
+                ws.onopen = () => ws.close();
+              }
+              telemetryWs = null;
             }
             unsubVoice();
             unsubZT();

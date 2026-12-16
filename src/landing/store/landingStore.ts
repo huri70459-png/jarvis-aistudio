@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { useThemeStore } from '../../stores/themeStore';
 
 export interface ThemePreset {
   id: 'cyan' | 'gold' | 'purple' | 'crimson';
@@ -55,6 +56,7 @@ export function resetLiveAudioTelemetry(): void {
 }
 
 interface LandingJarvisState {
+  // Mirrored read-only view of useThemeStore (themeStore is the single writer)
   primaryColor: string;
   glowColor: string;
   themeName: string;
@@ -73,44 +75,19 @@ interface LandingJarvisState {
   triggerPulse: () => void;
 }
 
-function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6) return `rgba(0, 240, 255, ${alpha})`;
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-export function applyJarvisCssVars(color: string, glow?: string): void {
-  if (typeof document === 'undefined') return;
-  const resolvedGlow = glow ?? hexToRgba(color, 0.4);
-  document.documentElement.style.setProperty('--jarvis-primary', color);
-  document.documentElement.style.setProperty('--jarvis-glow', resolvedGlow);
-}
+const initialTone = useThemeStore.getState().tone;
 
 export const useLandingJarvisStore = create<LandingJarvisState>((set) => ({
-  primaryColor: '#00F0FF',
-  glowColor: 'rgba(0, 240, 255, 0.4)',
-  themeName: 'Neural Cyan',
+  primaryColor: initialTone.primaryColor,
+  glowColor: initialTone.glowColor,
+  themeName: initialTone.paletteId,
   isListening: false,
   voiceMode: 'off',
   micStatus: 'idle',
   interimTranscript: '',
   lastFinalTranscript: '',
   pulseNonce: 0,
-  setPrimaryColor: (color, name) => {
-    const preset = JARVIS_THEME_PRESETS.find(
-      (p) => p.color.toLowerCase() === color.toLowerCase(),
-    );
-    const glow = preset?.glow ?? hexToRgba(color, 0.4);
-    applyJarvisCssVars(color, glow);
-    set({
-      primaryColor: color,
-      glowColor: glow,
-      themeName: name ?? preset?.name ?? 'Custom Tone',
-    });
-  },
+  setPrimaryColor: (color, _name) => useThemeStore.getState().setToneByColor(color),
   setIsListening: (listening) =>
     set((state) => ({
       isListening: listening,
@@ -130,3 +107,12 @@ export const useLandingJarvisStore = create<LandingJarvisState>((set) => ({
   setLastFinalTranscript: (lastFinalTranscript) => set({ lastFinalTranscript }),
   triggerPulse: () => set((state) => ({ pulseNonce: state.pulseNonce + 1 })),
 }));
+
+// Mirror themeStore into landingStore one-way so existing consumers don't break.
+useThemeStore.subscribe((t) => {
+  useLandingJarvisStore.setState({
+    primaryColor: t.tone.primaryColor,
+    glowColor: t.tone.glowColor,
+    themeName: t.tone.paletteId,
+  });
+});

@@ -40,6 +40,7 @@ import {
   Wand2
 } from 'lucide-react';
 import { playSoundEffect } from '../utils/soundEffects';
+import { useThemeStore, type PaletteId } from '../stores/themeStore';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -633,6 +634,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={paletteKey}
                         type="button"
                         onClick={() => {
+                          useThemeStore.getState().setTone(paletteKey as PaletteId);
                           onUpdateSettings({
                             ...settings,
                             theme: { ...settings.theme, palette: paletteKey }
