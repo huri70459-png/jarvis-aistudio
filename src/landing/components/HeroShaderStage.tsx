@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { PALETTES, type HotspotId, type SuitState } from '../logic/jarvisCommands';
 import { dampValue } from '../logic/suitKinematics';
+import {
+  usePrefersReducedMotion,
+  useThreeLifecycle,
+} from '../three/useThreeLifecycle';
 
 interface HeroShaderStageProps {
   suitState: SuitState;
@@ -163,6 +167,16 @@ export function HeroShaderStage({
 }: HeroShaderStageProps) {
   const stageWrapperRef = useRef<HTMLDivElement | null>(null);
   const webglHostRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.OrthographicCamera | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const onResizeRef = useRef<(() => void) | null>(null);
+  const resumeLoopRef = useRef<(() => void) | null>(null);
+  const renderOnceRef = useRef<(() => void) | null>(null);
+  const reduceMotion = usePrefersReducedMotion();
+  const reduceMotionRef = useRef<boolean>(reduceMotion);
+
   const suitStateRef = useRef<SuitState>(suitState);
   const onHotspotRef = useRef(onHotspotActivate);
   const [stageBox, setStageBox] = useState<{ width: number; height: number }>({
@@ -171,8 +185,24 @@ export function HeroShaderStage({
   });
 
   useEffect(() => {
+    reduceMotionRef.current = reduceMotion;
+    if (reduceMotion) {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      renderOnceRef.current?.();
+    } else {
+      resumeLoopRef.current?.();
+    }
+  }, [reduceMotion]);
+
+  useEffect(() => {
     suitStateRef.current = suitState;
-  }, [suitState]);
+    if (reduceMotion) {
+      renderOnceRef.current?.();
+    }
+  }, [suitState, reduceMotion]);
 
   useEffect(() => {
     onHotspotRef.current = onHotspotActivate;
@@ -239,9 +269,17 @@ export function HeroShaderStage({
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2);
     camera.position.z = 1;
 
+    rendererRef.current = renderer;
+    sceneRef.current = scene;
+    cameraRef.current = camera;
+
+    let disposed = false;
+
     const texLoader = new THREE.TextureLoader();
     const heroTexture = texLoader.load('/assets/aistudio/2631782_5ba17509.jpg', () => {
-      renderer.render(scene, camera);
+      if (!disposed) {
+        renderer.render(scene, camera);
+      }
     });
     heroTexture.colorSpace = THREE.SRGBColorSpace;
     heroTexture.minFilter = THREE.LinearFilter;
@@ -308,52 +346,54 @@ export function HeroShaderStage({
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('wheel', onWheel, { passive: true });
 
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const nw = Math.max(1, Math.round(entry.contentRect.width));
-        const nh = Math.max(1, Math.round(entry.contentRect.height));
-        renderer.setSize(nw, nh);
+    onResizeRef.current = () => {
+      if (!disposed) {
         renderer.render(scene, camera);
       }
-    });
-    ro.observe(host);
+    };
 
     let lastMs = performance.now();
     let elapsed = 0;
-    let frameId = 0;
-    let disposed = false;
+    let timeoutId: number | null = null;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
       const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
-        if (disposed) {
+        if (disposed || document.hidden) {
           if (sync) gl.deleteSync(sync);
           return;
         }
         const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
         if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
+          timeoutId = window.setTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 70);
+          timeoutId = window.setTimeout(cb, 70);
         }
       };
-      frameId = window.setTimeout(poll, 5);
+      timeoutId = window.setTimeout(poll, 5);
     }
 
     function tick() {
       if (disposed) return;
+      if (document.hidden) {
+        rafRef.current = null;
+        return;
+      }
+      const isReduced = reduceMotionRef.current;
       const nowMs = performance.now();
       const dt = Math.min(Math.max((nowMs - lastMs) / 1000, 0.001), 0.05);
       lastMs = nowMs;
-      elapsed += dt;
+      if (!isReduced) {
+        elapsed += dt;
+      }
 
       const st = suitStateRef.current;
       const pal = PALETTES[st.palette];
 
-      shaderMat.uniforms.uTime.value = elapsed;
+      shaderMat.uniforms.uTime.value = isReduced ? 0 : elapsed;
       shaderMat.uniforms.uPaletteMode.value =
         st.palette === 'gold' ? 1.0 : st.palette === 'stealth' ? 2.0 : 0.0;
       shaderMat.uniforms.uCharge.value = st.reactorCharge / 100;
@@ -365,67 +405,107 @@ export function HeroShaderStage({
       shaderMat.uniforms.uSaturation.value = st.shaderTone.saturation;
       shaderMat.uniforms.uHueShift.value = (st.shaderTone.hueShift * Math.PI) / 180;
 
-      eyesTarget = dampValue(eyesTarget, st.eyesOn ? 1 : 0, 12, dt);
+      eyesTarget = isReduced
+        ? st.eyesOn
+          ? 1
+          : 0
+        : dampValue(eyesTarget, st.eyesOn ? 1 : 0, 12, dt);
       shaderMat.uniforms.uEyesOn.value = eyesTarget;
 
-      if (st.burstNonce !== lastBurstNonce) {
-        lastBurstNonce = st.burstNonce;
-        burstKind = st.activeBurst;
-        burstTimer = burstKind === 'unibeam' ? 1.25 : 0.85;
-        shockwaveTimer = 1.0;
-      }
+      if (!isReduced) {
+        if (st.burstNonce !== lastBurstNonce) {
+          lastBurstNonce = st.burstNonce;
+          burstKind = st.activeBurst;
+          burstTimer = burstKind === 'unibeam' ? 1.25 : 0.85;
+          shockwaveTimer = 1.0;
+        }
 
-      burstTimer = Math.max(0, burstTimer - dt);
-      shockwaveTimer = Math.max(0, shockwaveTimer - dt * 1.15);
+        burstTimer = Math.max(0, burstTimer - dt);
+        shockwaveTimer = Math.max(0, shockwaveTimer - dt * 1.15);
 
-      const env =
-        burstTimer > 0
-          ? Math.sin(
-              Math.min(1, burstTimer / (burstKind === 'unibeam' ? 1.25 : 0.85)) *
-                Math.PI,
-            )
-          : 0;
+        const env =
+          burstTimer > 0
+            ? Math.sin(
+                Math.min(1, burstTimer / (burstKind === 'unibeam' ? 1.25 : 0.85)) *
+                  Math.PI,
+              )
+            : 0;
 
-      shaderMat.uniforms.uBurstUnibeam.value =
-        burstKind === 'unibeam' ? env : 0;
-      shaderMat.uniforms.uBurstLeft.value =
-        burstKind === 'repulsor-left' || burstKind === 'repulsor-both' ? env : 0;
-      shaderMat.uniforms.uBurstRight.value =
-        burstKind === 'repulsor-right' || burstKind === 'repulsor-both' ? env : 0;
-      shaderMat.uniforms.uShockwave.value = shockwaveTimer;
+        shaderMat.uniforms.uBurstUnibeam.value =
+          burstKind === 'unibeam' ? env : 0;
+        shaderMat.uniforms.uBurstLeft.value =
+          burstKind === 'repulsor-left' || burstKind === 'repulsor-both' ? env : 0;
+        shaderMat.uniforms.uBurstRight.value =
+          burstKind === 'repulsor-right' || burstKind === 'repulsor-both' ? env : 0;
+        shaderMat.uniforms.uShockwave.value = shockwaveTimer;
 
-      currentTiltX = dampValue(currentTiltX, targetTiltX, 6.5, dt);
-      currentTiltY = dampValue(currentTiltY, targetTiltY, 6.5, dt);
-      currentZoom = dampValue(currentZoom, targetZoom, 7.5, dt);
+        currentTiltX = dampValue(currentTiltX, targetTiltX, 6.5, dt);
+        currentTiltY = dampValue(currentTiltY, targetTiltY, 6.5, dt);
+        currentZoom = dampValue(currentZoom, targetZoom, 7.5, dt);
 
-      if (stageWrapperRef.current) {
-        stageWrapperRef.current.style.transform = `translate3d(-50%, -50%, 0) perspective(1200px) rotateX(${currentTiltX.toFixed(2)}deg) rotateY(${currentTiltY.toFixed(2)}deg) scale(${currentZoom.toFixed(3)})`;
+        if (stageWrapperRef.current) {
+          stageWrapperRef.current.style.transform = `translate3d(-50%, -50%, 0) perspective(1200px) rotateX(${currentTiltX.toFixed(2)}deg) rotateY(${currentTiltY.toFixed(2)}deg) scale(${currentZoom.toFixed(3)})`;
+        }
       }
 
       renderer.render(scene, camera);
 
+      if (isReduced) {
+        rafRef.current = null;
+        return;
+      }
+
       if (isSoftwareGl) {
         afterDraw(tick);
       } else {
-        frameId = requestAnimationFrame(tick);
+        rafRef.current = requestAnimationFrame(tick);
       }
     }
+
+    renderOnceRef.current = () => {
+      if (!disposed) tick();
+    };
+    resumeLoopRef.current = () => {
+      if (
+        !disposed &&
+        !reduceMotionRef.current &&
+        !document.hidden &&
+        rafRef.current == null
+      ) {
+        lastMs = performance.now();
+        tick();
+      }
+    };
 
     tick();
 
     return () => {
       disposed = true;
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
-      ro.disconnect();
+      onResizeRef.current = null;
+      resumeLoopRef.current = null;
+      renderOnceRef.current = null;
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('wheel', onWheel);
-      quadGeo.dispose();
-      shaderMat.dispose();
-      heroTexture.dispose();
-      renderer.dispose();
     };
   }, []);
+
+  useThreeLifecycle({
+    renderer: rendererRef,
+    scene: sceneRef,
+    camera: cameraRef,
+    rafId: rafRef,
+    maxPixelRatio: 2,
+    onResize: () => onResizeRef.current?.(),
+    onResume: () => resumeLoopRef.current?.(),
+  });
 
   const palette = PALETTES[suitState.palette];
   const isCharged =

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { usePrefersReducedMotion } from '../landing/three/useThreeLifecycle';
 
 interface ArcReactorProps {
   status: 'IDLE' | 'LISTENING' | 'THINKING' | 'GUARDIAN_VOTING' | 'EXECUTING' | 'AWAITING_CONFIRMATION' | 'EMERGENCY_HALT';
@@ -18,6 +19,7 @@ export const ArcReactorCanvas: React.FC<ArcReactorProps> = ({
   onClick,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const reduceMotion = usePrefersReducedMotion();
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -25,7 +27,13 @@ export const ArcReactorCanvas: React.FC<ArcReactorProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let animationFrameId: number;
+    const logicalSize = 280;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(logicalSize * dpr);
+    canvas.height = Math.round(logicalSize * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    let animationFrameId: number | null = null;
     let rotation = 0;
     let pulsePhase = 0;
 
@@ -37,8 +45,12 @@ export const ArcReactorCanvas: React.FC<ArcReactorProps> = ({
     ];
 
     const render = () => {
-      const width = canvas.width;
-      const height = canvas.height;
+      if (document.hidden && !reduceMotion) {
+        animationFrameId = null;
+        return;
+      }
+      const width = logicalSize;
+      const height = logicalSize;
       const centerX = width / 2;
       const centerY = height / 2;
       const maxRadius = Math.min(width, height) * 0.39;
@@ -49,13 +61,18 @@ export const ArcReactorCanvas: React.FC<ArcReactorProps> = ({
       // Baseline 480 msgs/sec -> nominal multiplier 1.0. Lower -> serene pulse, Higher -> rapid energetic pulse
       const natsRate = Math.max(100, Math.min(1200, natsMessageRate));
       const pulseSpeedFactor = pulsingEnabled ? (natsRate / 480) * 0.045 : 0.02;
-      pulsePhase += pulseSpeedFactor;
-      rotation += 0.012 + (natsRate / 2000) * 0.008;
+      if (!reduceMotion) {
+        pulsePhase += pulseSpeedFactor;
+        rotation += 0.012 + (natsRate / 2000) * 0.008;
+      }
 
       // Harmonic sine pulse modulation for "alive" organic breathing
-      const pulseMagnitude = pulsingEnabled ? (Math.sin(pulsePhase) * 0.5 + 0.5) : 0.2;
+      const pulseMagnitude =
+        pulsingEnabled && !reduceMotion ? Math.sin(pulsePhase) * 0.5 + 0.5 : 0.2;
       const dynamicHealthScale = 1.0 + (pulseMagnitude * 0.08 * (natsRate / 480));
-      const dynamicLevel = Math.sin(pulsePhase * 2) * 0.12 + audioLevel;
+      const dynamicLevel = reduceMotion
+        ? audioLevel
+        : Math.sin(pulsePhase * 2) * 0.12 + audioLevel;
 
       // Color Palette based on current status and theme override
       let primaryColor = accentColor || '#06b6d4'; // Cyan
@@ -100,9 +117,11 @@ export const ArcReactorCanvas: React.FC<ArcReactorProps> = ({
       // 1. OUTWARD HEALTH PULSE RIPPLE WAVES (NATS Synced Alive Status Indicator)
       if (pulsingEnabled) {
         pulseRings.forEach((ring) => {
-          ring.radiusFactor += ring.speed * (natsRate / 480);
-          if (ring.radiusFactor > 1.25) {
-            ring.radiusFactor = 0.35;
+          if (!reduceMotion) {
+            ring.radiusFactor += ring.speed * (natsRate / 480);
+            if (ring.radiusFactor > 1.25) {
+              ring.radiusFactor = 0.35;
+            }
           }
           // Fade alpha as ring expands
           const fadeAlpha = Math.max(0, (1.25 - ring.radiusFactor) / 0.9) * 0.45;
@@ -222,15 +241,36 @@ export const ArcReactorCanvas: React.FC<ArcReactorProps> = ({
       ctx.fillText(`${natsRate} msg/s`, centerX, centerY + 10);
       ctx.shadowBlur = 0;
 
+      if (reduceMotion) {
+        animationFrameId = null;
+        return;
+      }
+
       animationFrameId = requestAnimationFrame(render);
     };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (animationFrameId !== null) {
+          cancelAnimationFrame(animationFrameId);
+          animationFrameId = null;
+        }
+      } else if (!reduceMotion && animationFrameId === null) {
+        render();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
 
     render();
 
     return () => {
-      cancelAnimationFrame(animationFrameId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (animationFrameId !== null) {
+        cancelAnimationFrame(animationFrameId);
+        animationFrameId = null;
+      }
     };
-  }, [status, audioLevel, natsMessageRate, pulsingEnabled, accentColor]);
+  }, [status, audioLevel, natsMessageRate, pulsingEnabled, accentColor, reduceMotion]);
 
   return (
     <div
@@ -248,7 +288,9 @@ export const ArcReactorCanvas: React.FC<ArcReactorProps> = ({
 
         {/* Dynamic Pulse Indicator Dot */}
         <div className="absolute top-2 right-2 flex items-center space-x-1.5 bg-[#050508]/80 border border-cyan-500/30 px-2 py-0.5 rounded-full font-mono text-[9px] text-cyan-300 backdrop-blur-sm shadow-sm">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+          <span
+            className={`w-1.5 h-1.5 rounded-full bg-emerald-400 ${reduceMotion ? '' : 'animate-ping'}`}
+          />
           <span>{natsMessageRate} msgs/s</span>
         </div>
       </div>

@@ -17,6 +17,10 @@ import {
 import { buildMarkIIISuit } from '../three/buildMarkIIISuit';
 import { createParticleSpriteTexture } from '../three/proceduralTextures';
 import { createHolographicFloorMaterial } from '../three/shaders';
+import {
+  usePrefersReducedMotion,
+  useThreeLifecycle,
+} from '../three/useThreeLifecycle';
 
 export interface HotspotScreenMarker {
   id: HotspotId;
@@ -45,6 +49,16 @@ export function MarkIIICanvas({
   showHotspotMarkers,
 }: MarkIIICanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const onResizeRef = useRef<((w: number, h: number) => void) | null>(null);
+  const resumeLoopRef = useRef<(() => void) | null>(null);
+  const renderOnceRef = useRef<(() => void) | null>(null);
+  const reduceMotion = usePrefersReducedMotion();
+  const reduceMotionRef = useRef<boolean>(reduceMotion);
+
   const markerRefs = useRef<Record<HotspotId, HTMLButtonElement | null>>({
     reactor: null,
     helmet: null,
@@ -59,10 +73,26 @@ export function MarkIIICanvas({
   const [contextLost, setContextLost] = useState(false);
   const [hoveredHotspot, setHoveredHotspot] = useState<HotspotId | null>(null);
 
+  useEffect(() => {
+    reduceMotionRef.current = reduceMotion;
+    if (reduceMotion) {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      renderOnceRef.current?.();
+    } else {
+      resumeLoopRef.current?.();
+    }
+  }, [reduceMotion]);
+
   // Sync latest React props into refs without rebuilding WebGL context
   useEffect(() => {
     suitStateRef.current = suitState;
-  }, [suitState]);
+    if (reduceMotion) {
+      renderOnceRef.current?.();
+    }
+  }, [suitState, reduceMotion]);
 
   useEffect(() => {
     onHotspotRef.current = onHotspotActivate;
@@ -70,7 +100,10 @@ export function MarkIIICanvas({
 
   useEffect(() => {
     showMarkersRef.current = showHotspotMarkers;
-  }, [showHotspotMarkers]);
+    if (reduceMotion) {
+      renderOnceRef.current?.();
+    }
+  }, [showHotspotMarkers, reduceMotion]);
 
   useEffect(() => {
     const mountEl = containerRef.current;
@@ -133,6 +166,10 @@ export function MarkIIICanvas({
       initialPreset.position.y,
       initialPreset.position.z,
     );
+
+    rendererRef.current = renderer;
+    sceneRef.current = scene;
+    cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
@@ -274,7 +311,16 @@ export function MarkIIICanvas({
     const handleControlsStart = () => {
       cameraFlightActive = false;
     };
+    const handleControlsChange = () => {
+      if (reduceMotionRef.current && !disposed) {
+        renderer.render(scene, camera);
+        const curW = mountEl?.clientWidth || window.innerWidth;
+        const curH = mountEl?.clientHeight || window.innerHeight;
+        updateHotspotDomPositions(curW, curH);
+      }
+    };
     controls.addEventListener('start', handleControlsStart);
+    controls.addEventListener('change', handleControlsChange);
 
     const updatePointerNdc = (clientX: number, clientY: number) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -324,10 +370,10 @@ export function MarkIIICanvas({
 
     const handleContextLost = (e: Event) => {
       e.preventDefault();
-      setContextLost(true);
+      if (!disposed) setContextLost(true);
     };
     const handleContextRestored = () => {
-      setContextLost(false);
+      if (!disposed) setContextLost(false);
     };
 
     renderer.domElement.addEventListener('pointermove', handlePointerMove);
@@ -339,22 +385,16 @@ export function MarkIIICanvas({
       handleContextRestored,
     );
 
-    const handleResize = () => {
-      if (!mountEl) return;
-      const w = mountEl.clientWidth || window.innerWidth;
-      const h = mountEl.clientHeight || window.innerHeight;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+    onResizeRef.current = (w: number, h: number) => {
+      if (disposed) return;
       renderer.render(scene, camera);
       updateHotspotDomPositions(w, h);
     };
-    window.addEventListener('resize', handleResize);
 
     // 7. Frame Loop with Software-WebGL afterDraw Pacing
     let lastTickMs = performance.now();
     let elapsed = 0;
-    let frameId = 0;
+    let timeoutId: number | null = null;
     let disposed = false;
 
     function afterDraw(cb: () => void) {
@@ -362,19 +402,19 @@ export function MarkIIICanvas({
       const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
-        if (disposed) {
+        if (disposed || document.hidden) {
           if (sync) gl.deleteSync(sync);
           return;
         }
         const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
         if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
+          timeoutId = window.setTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
+          timeoutId = window.setTimeout(cb, 80);
         }
       };
-      frameId = window.setTimeout(poll, 5);
+      timeoutId = window.setTimeout(poll, 5);
     }
 
     function updateHotspotDomPositions(w: number, h: number) {
@@ -406,11 +446,18 @@ export function MarkIIICanvas({
 
     function tick() {
       if (disposed) return;
+      if (document.hidden) {
+        rafRef.current = null;
+        return;
+      }
+      const isReduced = reduceMotionRef.current;
       const nowMs = performance.now();
       const rawDt = (nowMs - lastTickMs) / 1000;
       lastTickMs = nowMs;
       const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
-      elapsed += dt;
+      if (!isReduced) {
+        elapsed += dt;
+      }
       const st = suitStateRef.current;
 
       // Palette swap check
@@ -427,7 +474,22 @@ export function MarkIIICanvas({
       // Camera preset trigger check
       if (st.cameraPreset !== lastCameraPreset) {
         lastCameraPreset = st.cameraPreset;
-        cameraFlightActive = true;
+        if (isReduced) {
+          const targetPreset = CAMERA_PRESETS[st.cameraPreset];
+          camera.position.set(
+            targetPreset.position.x,
+            targetPreset.position.y,
+            targetPreset.position.z,
+          );
+          controls.target.set(
+            targetPreset.target.x,
+            targetPreset.target.y,
+            targetPreset.target.z,
+          );
+          cameraFlightActive = false;
+        } else {
+          cameraFlightActive = true;
+        }
       }
 
       if (cameraFlightActive) {
@@ -499,7 +561,11 @@ export function MarkIIICanvas({
             : 0;
 
       // Exploded armor kinematics
-      explodeFactor = dampValue(explodeFactor, st.exploded ? 1 : 0, 5.5, dt);
+      explodeFactor = isReduced
+        ? st.exploded
+          ? 1
+          : 0
+        : dampValue(explodeFactor, st.exploded ? 1 : 0, 5.5, dt);
       suitRig.explodableParts.forEach(({ group, basePos }, partId) => {
         const offset = EXPLODE_OFFSETS[partId];
         group.position.x = basePos.x + offset.x * explodeFactor;
@@ -508,7 +574,7 @@ export function MarkIIICanvas({
       });
 
       // Subtle breathing & firing arm kinematics
-      const idleBreath = Math.sin(elapsed * 1.4) * 0.014;
+      const idleBreath = isReduced ? 0 : Math.sin(elapsed * 1.4) * 0.014;
       suitRig.root.children[0].position.y = idleBreath;
 
       const leftAim =
@@ -570,7 +636,9 @@ export function MarkIIICanvas({
         1.2 + (st.reactorCharge / 100) * 1.8 + burstEnvelope * 3.0;
 
       const chargeNorm = st.reactorCharge / 100;
-      suitRig.reactorTurbineRing.rotation.z -= dt * (0.9 + chargeNorm * 2.2);
+      if (!isReduced) {
+        suitRig.reactorTurbineRing.rotation.z -= dt * (0.9 + chargeNorm * 2.2);
+      }
       suitRig.reactorShaderMat.uniforms.uTime.value = elapsed;
       suitRig.reactorShaderMat.uniforms.uCharge.value = chargeNorm;
       suitRig.reactorShaderMat.uniforms.uBurst.value =
@@ -606,19 +674,21 @@ export function MarkIIICanvas({
         0.18 + chargeNorm * 0.35 + burstEnvelope * 0.9;
 
       // Particle field physics step
-      stepParticleField({
-        positions: particlePositions,
-        velocities: particleVelocities,
-        phases: particlePhases,
-        count: PARTICLE_COUNT,
-        mode: st.particles,
-        dt,
-        elapsed,
-        repulsorCharge: st.reactorCharge + burstEnvelope * 35,
-        pointerWorldX,
-        pointerWorldY,
-      });
-      posAttr.needsUpdate = true;
+      if (!isReduced) {
+        stepParticleField({
+          positions: particlePositions,
+          velocities: particleVelocities,
+          phases: particlePhases,
+          count: PARTICLE_COUNT,
+          mode: st.particles,
+          dt,
+          elapsed,
+          repulsorCharge: st.reactorCharge + burstEnvelope * 35,
+          pointerWorldX,
+          pointerWorldY,
+        });
+        posAttr.needsUpdate = true;
+      }
 
       controls.update();
       renderer.render(scene, camera);
@@ -627,21 +697,50 @@ export function MarkIIICanvas({
       const curH = mountEl?.clientHeight || window.innerHeight;
       updateHotspotDomPositions(curW, curH);
 
+      if (isReduced) {
+        rafRef.current = null;
+        return;
+      }
+
       if (isSoftwareGl) {
         afterDraw(tick);
       } else {
-        frameId = requestAnimationFrame(tick);
+        rafRef.current = requestAnimationFrame(tick);
       }
     }
+
+    renderOnceRef.current = () => {
+      if (!disposed) tick();
+    };
+    resumeLoopRef.current = () => {
+      if (
+        !disposed &&
+        !reduceMotionRef.current &&
+        !document.hidden &&
+        rafRef.current == null
+      ) {
+        lastTickMs = performance.now();
+        tick();
+      }
+    };
 
     tick();
 
     return () => {
       disposed = true;
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
-      window.removeEventListener('resize', handleResize);
+      onResizeRef.current = null;
+      resumeLoopRef.current = null;
+      renderOnceRef.current = null;
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
       controls.removeEventListener('start', handleControlsStart);
+      controls.removeEventListener('change', handleControlsChange);
       renderer.domElement.removeEventListener('pointermove', handlePointerMove);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
@@ -656,15 +755,19 @@ export function MarkIIICanvas({
 
       controls.dispose();
       suitRig.dispose();
-      floorGeo.dispose();
-      floorMat.dispose();
-      particleGeo.dispose();
-      particleMat.dispose();
-      particleSprite.dispose();
       envTarget.dispose();
-      renderer.dispose();
     };
   }, []);
+
+  useThreeLifecycle({
+    renderer: rendererRef,
+    scene: sceneRef,
+    camera: cameraRef,
+    rafId: rafRef,
+    maxPixelRatio: 2,
+    onResize: (w, h) => onResizeRef.current?.(w, h),
+    onResume: () => resumeLoopRef.current?.(),
+  });
 
   if (contextLost) {
     return (

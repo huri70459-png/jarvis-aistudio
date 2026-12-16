@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import {
   OrbitControls,
   PerformanceMonitor,
@@ -13,6 +13,11 @@ import {
   liveAudioTelemetry,
   useLandingJarvisStore,
 } from '../store/landingStore';
+import {
+  disposeScene,
+  forceLoseWebGLContext,
+  usePrefersReducedMotion,
+} from '../three/useThreeLifecycle';
 
 // Module-scoped reusable objects to guarantee zero GC allocations in useFrame
 const _targetColor = new THREE.Color();
@@ -149,7 +154,21 @@ type HologramMaterialInstance = InstanceType<typeof HologramShaderMaterialClass>
   uAudioLevel: number;
 };
 
-function HolographicBrainScene() {
+function R3FLifecycleGuard() {
+  const { gl, scene } = useThree();
+
+  useEffect(() => {
+    gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    return () => {
+      disposeScene(scene);
+      forceLoseWebGLContext(gl);
+    };
+  }, [gl, scene]);
+
+  return null;
+}
+
+function HolographicBrainScene({ reduceMotion }: { reduceMotion: boolean }) {
   const groupRef = useRef<THREE.Group>(null);
   const coreMeshRef = useRef<THREE.Mesh>(null);
   const latticeRef = useRef<THREE.Mesh>(null);
@@ -201,6 +220,17 @@ function HolographicBrainScene() {
     return buffer;
   }, []);
 
+  const invalidate = useThree((s) => s.invalidate);
+
+  useEffect(() => {
+    hologramMaterial.uColor.set(primaryColor);
+    latticeMaterial.color.set(primaryColor);
+    ringMaterial.color.set(primaryColor);
+    if (reduceMotion) {
+      invalidate();
+    }
+  }, [primaryColor, reduceMotion, hologramMaterial, latticeMaterial, ringMaterial, invalidate]);
+
   useEffect(() => {
     return () => {
       hologramMaterial.dispose();
@@ -210,6 +240,7 @@ function HolographicBrainScene() {
   }, [hologramMaterial, latticeMaterial, ringMaterial]);
 
   useFrame((state, delta) => {
+    if (reduceMotion || document.hidden) return;
     const clampedDelta = Math.min(delta, 0.05);
     const smoothFactor = 1 - Math.exp(-5.5 * clampedDelta);
     const elapsed = state.clock.elapsedTime;
@@ -334,7 +365,7 @@ function HolographicBrainScene() {
       <OrbitControls
         enableZoom={false}
         enablePan={false}
-        autoRotate
+        autoRotate={!reduceMotion}
         autoRotateSpeed={0.5}
       />
     </>
@@ -343,11 +374,22 @@ function HolographicBrainScene() {
 
 export function JarvisCore() {
   const [dpr, setDpr] = useState<number>(1.5);
+  const reduceMotion = usePrefersReducedMotion();
+  const [isHidden, setIsHidden] = useState<boolean>(
+    () => typeof document !== 'undefined' && document.hidden,
+  );
+
+  useEffect(() => {
+    const onVisibility = () => setIsHidden(document.hidden);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
 
   return (
     <div className="relative h-full w-full" aria-label="Holographic 3D J.A.R.V.I.S. Core">
       <Canvas
-        dpr={[1, dpr]}
+        dpr={[1, Math.min(dpr, 2)]}
+        frameloop={reduceMotion || isHidden ? 'demand' : 'always'}
         camera={{ position: [0, 0, 5.2], fov: 44 }}
         gl={{
           antialias: true,
@@ -355,11 +397,14 @@ export function JarvisCore() {
           alpha: true,
         }}
       >
-        <PerformanceMonitor
-          onIncline={() => setDpr(2)}
-          onDecline={() => setDpr(1)}
-        />
-        <HolographicBrainScene />
+        <R3FLifecycleGuard />
+        {!reduceMotion && (
+          <PerformanceMonitor
+            onIncline={() => setDpr(2)}
+            onDecline={() => setDpr(1)}
+          />
+        )}
+        <HolographicBrainScene reduceMotion={reduceMotion} />
       </Canvas>
     </div>
   );
