@@ -121,68 +121,7 @@ import {
 } from '../utils/cardExporter';
 import { ExportProgressState, ExportFileFormat } from '../types';
 
-const INITIAL_SAMPLE_HISTORY: CommandHistoryItem[] = [
-  {
-    id: 'cmd_init_1',
-    command: 'can you give me top 20 korean movies similar to MERCY FOR NONE',
-    timestamp: '11:20:14 AM',
-    intent: 'BROWSER_ACTION',
-    status: 'completed',
-    securityTier: 'TIER_1_SAFE',
-    outputSummary: 'Compiled list of 20 intense Korean crime/thriller films: 1. A Bittersweet Life, 2. The Man from Nowhere, 3. New World, 4. I Saw the Devil, 5. The Yellow Sea, 6. A Dirty Carnival...',
-    executionTimeMs: 42,
-    isFavorite: true,
-    source: 'TEXT'
-  },
-  {
-    id: 'cmd_init_2',
-    command: 'Jarvis, show system metrics',
-    timestamp: '11:24:02 AM',
-    intent: 'SYSTEM_DIAGNOSTIC',
-    status: 'completed',
-    securityTier: 'TIER_1_SAFE',
-    outputSummary: 'CPU Cores: 2, Memory Usage: 603MB used / 4096MB total (3493MB free), Load Average: 0.00, Platform: Linux.',
-    executionTimeMs: 18,
-    isFavorite: true,
-    source: 'VOICE'
-  },
-  {
-    id: 'cmd_init_3',
-    command: 'Send weekly financial summary report to executive board',
-    timestamp: '11:28:45 AM',
-    intent: 'FINANCIAL_DISPATCH',
-    status: 'awaiting_confirmation',
-    securityTier: 'TIER_2_VOICE_CONFIRM',
-    outputSummary: 'Awaiting human voice authorization token. Action paused per OPA Enterprise Policy Gate.',
-    executionTimeMs: 65,
-    isFavorite: false,
-    source: 'SAMPLE_PRESET'
-  },
-  {
-    id: 'cmd_init_4',
-    command: 'Execute root cleanup: rm -rf /var/log/audit/staging_temp',
-    timestamp: '11:30:19 AM',
-    intent: 'FILE_SYSTEM_ROOT',
-    status: 'awaiting_confirmation',
-    securityTier: 'TIER_3_CRITICAL_ADMIN',
-    outputSummary: 'Critical file destruction command requires 4-digit Administrator PIN (1138) & hardware TPM attestation.',
-    executionTimeMs: 82,
-    isFavorite: false,
-    source: 'TERMINAL'
-  },
-  {
-    id: 'cmd_init_5',
-    command: 'Search latest advancements in Autonomous Microkernel AI Agents',
-    timestamp: '11:32:50 AM',
-    intent: 'PLAYWRIGHT_RESEARCH',
-    status: 'completed',
-    securityTier: 'TIER_1_SAFE',
-    outputSummary: 'Retrieved top 5 research papers on distributed multi-agent LLM consensus architectures and edge WebAssembly runtimes.',
-    executionTimeMs: 54,
-    isFavorite: false,
-    source: 'VOICE'
-  }
-];
+const INITIAL_SAMPLE_HISTORY: CommandHistoryItem[] = [];
 
 const DEFAULT_WIDGET_ORDER = [
   'edgeVoice',
