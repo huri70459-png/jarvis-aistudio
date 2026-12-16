@@ -7,9 +7,24 @@ export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
     resolve: {
+      dedupe: ['react', 'react-dom', 'three', 'zustand'],
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'zustand',
+        'zustand/middleware',
+        'motion/react',
+        'three',
+        '@react-three/fiber',
+        '@react-three/drei',
+        'maath/random',
+      ],
     },
     server: {
       host: '0.0.0.0',
