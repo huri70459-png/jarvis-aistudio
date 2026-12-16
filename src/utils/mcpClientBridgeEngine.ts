@@ -8,6 +8,7 @@
 
 import { McpClientBridgeTelemetry, McpServer, McpTool, McpInvocationLog } from '../types';
 import { persistentMemoryEngine } from './persistentMemoryEngine';
+import { getAuthHeaders } from './securityPinManager';
 
 type McpListener = (telemetry: McpClientBridgeTelemetry) => void;
 
@@ -299,7 +300,7 @@ class McpClientBridgeEngine {
     try {
       const response = await fetch('/api/mcp/invoke', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           toolName: tool.name,
           arguments: validatedArgs

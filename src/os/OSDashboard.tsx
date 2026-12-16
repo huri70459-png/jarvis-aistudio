@@ -11,6 +11,11 @@ import { useGlobalHotkeys } from '../hooks/useGlobalHotkeys';
 import { CognitiveGraphViewer } from '../components/CognitiveGraphViewer';
 import { ActuatorSimulator } from '../components/ActuatorSimulator';
 import { SecurityMeshModal } from '../components/SecurityMeshModal';
+import {
+  getAuthHeaders,
+  executePrivilegedCommand,
+  normalizeAuthTier,
+} from '../utils/securityPinManager';
 import { BlueprintDocViewer } from '../components/BlueprintDocViewer';
 import { RealtimeMetricsChart } from '../components/RealtimeMetricsChart';
 import { RealtimeTerminalLog } from '../components/RealtimeTerminalLog';
@@ -1213,7 +1218,7 @@ export default function OSDashboard() {
     try {
       const response = await fetch('/api/jarvis/process', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ 
           prompt: userInput,
           aiSettings: settings.ai
@@ -1510,24 +1515,82 @@ export default function OSDashboard() {
     }
   };
 
-  // Security Modal Confirmation Handlers
-  
-  const handleAuthorizeAction = (pin: string) => {
+  // Security Modal Confirmation Handlers (Server-Verified Bearer Token Flow)
+  const handleAuthorizeAction = async (token: string) => {
     if (pendingSecurityAuth) {
       const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       fetch('/api/telemetry', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'AUTH_RESPONSE', authRequestId: pendingSecurityAuth.authRequestId, pin: pin || "0000" })
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          type: 'AUTH_RESPONSE',
+          authRequestId: pendingSecurityAuth.authRequestId,
+        }),
       }).catch(() => {
         const ws = new WebSocket(`${wsProto}//${window.location.host}/api/telemetry`);
         ws.onopen = () => {
-          ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', authRequestId: pendingSecurityAuth.authRequestId, pin: pin || "0000" }));
+          ws.send(
+            JSON.stringify({
+              type: 'AUTH_RESPONSE',
+              authRequestId: pendingSecurityAuth.authRequestId,
+              token,
+            })
+          );
           ws.close();
         };
       });
       setSecurityMeshOpen(false);
       setPendingSecurityAuth(null);
+    }
+
+    if (cognitiveState?.securityStatus.requiresConfirmation) {
+      const requiredTier = normalizeAuthTier(cognitiveState.securityStatus.tier);
+      try {
+        const execRes = await executePrivilegedCommand(
+          requiredTier,
+          { command: cognitiveState.userPrompt },
+          token
+        );
+        setCognitiveState((prev) =>
+          prev
+            ? {
+                ...prev,
+                currentNode: 'EXECUTION',
+                securityStatus: {
+                  ...prev.securityStatus,
+                  requiresConfirmation: false,
+                },
+                taskQueue: prev.taskQueue.map((step) => ({
+                  ...step,
+                  status: 'completed',
+                  output: execRes.output,
+                })),
+                finalSpeechResponse: `${requiredTier.replace('_', ' ')} authorization verified by server. Action executed.`,
+                executionLogs: [
+                  ...prev.executionLogs,
+                  {
+                    timestamp: new Date().toLocaleTimeString(),
+                    source: 'SECURITY',
+                    message: execRes.output,
+                    type: 'success',
+                  },
+                ],
+              }
+            : prev
+        );
+        speakText(`${requiredTier.replace('_', ' ')} clearance verified. Command executed.`);
+      } catch (err: any) {
+        playSoundEffect('unauthorized_access', soundEnabled);
+        triggerAudibleAlert(
+          'unauthorized_access',
+          'Server Authorization Failed',
+          err?.message || 'Privileged command rejected by server security gate.',
+          'CRITICAL'
+        );
+      }
     }
   };
 
@@ -1537,16 +1600,49 @@ export default function OSDashboard() {
       fetch('/api/telemetry', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'AUTH_RESPONSE', authRequestId: pendingSecurityAuth.authRequestId, pin: "REJECTED" })
+        body: JSON.stringify({
+          type: 'AUTH_RESPONSE',
+          authRequestId: pendingSecurityAuth.authRequestId,
+          denied: true,
+        }),
       }).catch(() => {
         const ws = new WebSocket(`${wsProto}//${window.location.host}/api/telemetry`);
         ws.onopen = () => {
-          ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', authRequestId: pendingSecurityAuth.authRequestId, pin: "REJECTED" }));
+          ws.send(
+            JSON.stringify({
+              type: 'AUTH_RESPONSE',
+              authRequestId: pendingSecurityAuth.authRequestId,
+              denied: true,
+            })
+          );
           ws.close();
         };
       });
       setSecurityMeshOpen(false);
       setPendingSecurityAuth(null);
+    }
+
+    if (cognitiveState?.securityStatus.requiresConfirmation) {
+      setCognitiveState((prev) =>
+        prev
+          ? {
+              ...prev,
+              securityStatus: {
+                ...prev.securityStatus,
+                requiresConfirmation: false,
+              },
+              executionLogs: [
+                ...prev.executionLogs,
+                {
+                  timestamp: new Date().toLocaleTimeString(),
+                  source: 'SECURITY',
+                  message: 'Operator denied privileged execution request.',
+                  type: 'warn',
+                },
+              ],
+            }
+          : prev
+      );
     }
   };
 

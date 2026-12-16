@@ -1,9 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { ShieldAlert, ShieldCheck, X, RefreshCw } from 'lucide-react';
 import { useJarvisStore } from '../stores/jarvisStore';
 import { playSoundEffect } from '../utils/soundEffects';
 import { BiometricScanReticle } from './BiometricScanReticle';
+import {
+  verifyPin,
+  setupSecurityPins,
+  fetchAuthStatus,
+  getAuthToken,
+  hasInMemoryClearance,
+  normalizeAuthTier,
+} from '../utils/securityPinManager';
 
 export interface PendingSecurityAuthPayload {
   authRequestId?: string;
@@ -11,8 +19,6 @@ export interface PendingSecurityAuthPayload {
   command?: string;
   tier?: string;
 }
-
-const BIOMETRIC_SCAN_DURATION_MS = 2000;
 
 function formatTierLabel(tier?: string): string {
   if (!tier) return 'TIER 3';
@@ -34,37 +40,61 @@ export const SecurityAuthModal: React.FC = () => {
 
   const [scanState, setScanState] = useState<'idle' | 'scanning' | 'verified'>('idle');
   const [scanProgress, setScanProgress] = useState<number>(0);
-
-  const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const progressTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const clearTimers = (): void => {
-    if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
-    if (progressTimerRef.current) clearInterval(progressTimerRef.current);
-    scanTimerRef.current = null;
-    progressTimerRef.current = null;
-  };
+  const [pin, setPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (!isSecurityMeshOpen) {
-      clearTimers();
       setScanState('idle');
       setScanProgress(0);
+      setPin('');
+      setConfirmPin('');
+      setError('');
+      return;
     }
-    return clearTimers;
+
+    let active = true;
+    fetchAuthStatus()
+      .then((status) => {
+        if (active) setNeedsSetup(status.needsSetup);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [isSecurityMeshOpen]);
 
   if (!isSecurityMeshOpen) return null;
 
   const toolName = (pendingSecurityAuth?.tool || 'OS_ACTUATOR').toUpperCase();
   const tierLabel = formatTierLabel(pendingSecurityAuth?.tier);
+  const requiredTier = normalizeAuthTier(pendingSecurityAuth?.tier);
   const commandDetail =
-    pendingSecurityAuth?.command || 'Zero-Trust enclave biometric attestation check';
+    pendingSecurityAuth?.command || 'Zero-Trust enclave server attestation check';
   const requestId = pendingSecurityAuth?.authRequestId || 'ZT-LOCAL-GATE';
+  const hasExistingSession = !needsSetup && hasInMemoryClearance(requiredTier);
+
+  const sendAuthDecision = async (token: string | null, denied: boolean): Promise<void> => {
+    if (!pendingSecurityAuth?.authRequestId) return;
+    await fetch('/api/telemetry', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        type: 'AUTH_RESPONSE',
+        authRequestId: pendingSecurityAuth.authRequestId,
+        denied,
+      }),
+    }).catch(() => {});
+  };
 
   const handleDeny = (): void => {
-    clearTimers();
     playSoundEffect('deny', true);
+    void sendAuthDecision(null, true);
     addExecutionLog({
       timestamp: new Date().toLocaleTimeString(),
       source: 'SECURITY',
@@ -75,32 +105,66 @@ export const SecurityAuthModal: React.FC = () => {
     setSecurityMeshOpen(false);
   };
 
-  const handleAuthorize = (): void => {
-    if (scanState !== 'idle') return;
-    setScanState('scanning');
-    setScanProgress(0);
-    playSoundEffect('guardian_voting', true);
+  const handleAuthorize = async (): Promise<void> => {
+    if (scanState === 'scanning') return;
+    setError('');
 
-    const startedAt = Date.now();
-    progressTimerRef.current = setInterval(() => {
-      const pct = Math.min(100, Math.round(((Date.now() - startedAt) / BIOMETRIC_SCAN_DURATION_MS) * 100));
-      setScanProgress(pct);
-    }, 40);
+    let activeToken = hasExistingSession ? getAuthToken() : null;
 
-    scanTimerRef.current = setTimeout(() => {
-      clearTimers();
-      setScanProgress(100);
-      setScanState('verified');
-      playSoundEffect('confirm', true);
-      addExecutionLog({
-        timestamp: new Date().toLocaleTimeString(),
-        source: 'SECURITY',
-        message: `ACCESS AUTHORIZED: ${tierLabel} biometric clearance approved for ${toolName} (${requestId}).`,
-        type: 'success',
-      });
-      setPendingSecurityAuth(null);
-      setSecurityMeshOpen(false);
-    }, BIOMETRIC_SCAN_DURATION_MS);
+    if (!activeToken) {
+      const trimmed = pin.trim();
+      if (trimmed.length < 4) {
+        setError('Enter a valid security PIN (minimum 4 characters).');
+        return;
+      }
+      if (needsSetup && trimmed !== confirmPin.trim()) {
+        setError('PIN confirmation does not match.');
+        return;
+      }
+
+      setScanState('scanning');
+      setScanProgress(45);
+      playSoundEffect('guardian_voting', true);
+
+      if (needsSetup) {
+        const { result, error: setupErr } = await setupSecurityPins(trimmed);
+        if (!result?.token) {
+          setScanState('idle');
+          setScanProgress(0);
+          setError(setupErr || 'Failed to initialize server PIN.');
+          playSoundEffect('unauthorized_access', true);
+          return;
+        }
+        activeToken = result.token;
+      } else {
+        const result = await verifyPin(trimmed, requiredTier);
+        if (!result?.token) {
+          setScanState('idle');
+          setScanProgress(0);
+          setError('Invalid PIN');
+          playSoundEffect('unauthorized_access', true);
+          return;
+        }
+        activeToken = result.token;
+      }
+    } else {
+      setScanState('scanning');
+      setScanProgress(60);
+      playSoundEffect('guardian_voting', true);
+    }
+
+    await sendAuthDecision(activeToken, false);
+    setScanProgress(100);
+    setScanState('verified');
+    playSoundEffect('confirm', true);
+    addExecutionLog({
+      timestamp: new Date().toLocaleTimeString(),
+      source: 'SECURITY',
+      message: `ACCESS AUTHORIZED: Server-verified ${tierLabel} Bearer token approved ${toolName} (${requestId}).`,
+      type: 'success',
+    });
+    setPendingSecurityAuth(null);
+    setSecurityMeshOpen(false);
   };
 
   return (
@@ -132,12 +196,17 @@ export const SecurityAuthModal: React.FC = () => {
               <div
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border bg-black/50"
                 style={{ borderColor: 'var(--jarvis-primary)', color: 'var(--jarvis-primary)' }}
+                aria-hidden="true"
               >
-                {scanState === 'verified' ? <ShieldCheck className="h-5 w-5" /> : <ShieldAlert className="h-5 w-5" />}
+                {scanState === 'verified' ? (
+                  <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+                ) : (
+                  <ShieldAlert className="h-5 w-5" aria-hidden="true" />
+                )}
               </div>
               <div className="min-w-0">
                 <p className="font-mono text-xs text-slate-400 tabular-nums">
-                  Zero-Trust Security Gate · Request {requestId}
+                  Server Security Gate · Request {requestId}
                 </p>
                 <h2 id="security-auth-title" className="mt-1 font-mono text-sm font-semibold tracking-wide text-white">
                   {tierLabel} CLEARANCE REQUIRED FOR: {toolName}
@@ -151,7 +220,7 @@ export const SecurityAuthModal: React.FC = () => {
               aria-label="Close security modal"
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--jarvis-primary)]"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 
@@ -163,6 +232,43 @@ export const SecurityAuthModal: React.FC = () => {
               </div>
               <p className="mt-2 break-words font-mono text-xs leading-relaxed text-slate-200">{commandDetail}</p>
             </div>
+
+            {!hasExistingSession && (
+              <div className="space-y-2 rounded-lg border border-white/10 bg-black/40 p-4 font-mono text-xs">
+                <label className="block text-[11px] text-slate-300">
+                  {needsSetup ? 'Initialize Server Admin PIN:' : `Enter ${tierLabel} Server PIN:`}
+                </label>
+                <input
+                  type="password"
+                  aria-label="Security PIN"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleAuthorize();
+                  }}
+                  placeholder={needsSetup ? 'Choose admin PIN (min 4 chars)...' : 'Enter server PIN...'}
+                  className="w-full rounded border border-white/20 bg-black px-3 py-2 text-center tracking-widest text-white outline-none focus:border-[var(--jarvis-primary)]"
+                />
+                {needsSetup && (
+                  <input
+                    type="password"
+                    aria-label="Confirm Security PIN"
+                    value={confirmPin}
+                    onChange={(e) => setConfirmPin(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleAuthorize();
+                    }}
+                    placeholder="Confirm admin PIN..."
+                    className="w-full rounded border border-white/20 bg-black px-3 py-2 text-center tracking-widest text-white outline-none focus:border-[var(--jarvis-primary)]"
+                  />
+                )}
+                {error && (
+                  <p role="alert" aria-live="assertive" className="text-center text-[11px] font-semibold text-rose-400">
+                    {error}
+                  </p>
+                )}
+              </div>
+            )}
 
             <BiometricScanReticle scanState={scanState} scanProgress={scanProgress} tierLabel={tierLabel} />
           </div>
@@ -178,16 +284,17 @@ export const SecurityAuthModal: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={handleAuthorize}
-              disabled={scanState !== 'idle'}
-              className="min-h-[40px] whitespace-nowrap rounded-lg border px-5 py-2 font-mono text-xs font-semibold tracking-wider text-black transition-opacity hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              onClick={() => void handleAuthorize()}
+              disabled={scanState === 'scanning'}
+              className="min-h-[40px] inline-flex items-center gap-2 whitespace-nowrap rounded-lg border px-5 py-2 font-mono text-xs font-semibold tracking-wider text-black transition-opacity hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               style={{
                 backgroundColor: 'var(--jarvis-primary)',
                 borderColor: 'var(--jarvis-primary)',
                 boxShadow: '0 0 18px -4px var(--jarvis-glow)',
               }}
             >
-              {scanState === 'scanning' ? `SCANNING ${scanProgress}%` : 'AUTHORIZE'}
+              {scanState === 'scanning' && <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              <span>{scanState === 'scanning' ? `VERIFYING ${scanProgress}%` : 'AUTHORIZE'}</span>
             </button>
           </div>
         </motion.div>

@@ -7,6 +7,7 @@ import { GoogleGenAI, Type, Modality, GenerateVideosOperation } from "@google/ge
 import { CognitiveState, ActionPlanStep, SecurityTierLevel } from "./src/types";
 import fs from "fs";
 import os from "os";
+import crypto from "crypto";
 import child_process from "child_process";
 import { chromium } from "playwright";
 
@@ -44,11 +45,160 @@ function getWorkingMemory(sessionId: string): WorkingMemory {
 
 const telemetryClients = new Set<WebSocket>();
 
-const pendingAuths = new Map<string, {resolve: (allowed: boolean) => void}>();
+// -------------------------------------------------------------
+// P7: SERVER-SIDE SECURITY GATE (scrypt PINs + Bearer Sessions)
+// -------------------------------------------------------------
+type AuthTier = "TIER_1" | "TIER_2" | "TIER_3";
+type PrivilegedTier = "TIER_2" | "TIER_3";
+
+interface AuthSession {
+  tier: AuthTier;
+  expires: number;
+}
+
+interface HashedPinRecord {
+  saltHex: string;
+  hashHex: string;
+}
+
+interface AuthenticatedRequest extends express.Request {
+  authSession?: AuthSession;
+}
+
+const SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const TIER_ORDER: Record<AuthTier, number> = { TIER_1: 1, TIER_2: 2, TIER_3: 3 };
+const authSessions = new Map<string, AuthSession>();
+const RUNTIME_PIN_SALT = crypto.randomBytes(16).toString("hex");
+const claimedPinHashes: Partial<Record<PrivilegedTier, HashedPinRecord>> = {};
+
+// Per-IP brute-force protection for PIN verification
+const MAX_FAILED_PIN_ATTEMPTS = 10;
+const PIN_LOCKOUT_WINDOW_MS = 5 * 60 * 1000;
+const failedPinAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function normalizePrivilegedTier(raw?: string): PrivilegedTier | null {
+  if (!raw || typeof raw !== "string") return null;
+  const upper = raw.toUpperCase();
+  if (upper === "TIER_3" || upper === "TIER_3_CRITICAL_ADMIN") return "TIER_3";
+  if (upper === "TIER_2" || upper === "TIER_2_VOICE_CONFIRM") return "TIER_2";
+  return null;
+}
+
+function hashPinScrypt(pin: string, saltHex: string): string {
+  return crypto.scryptSync(pin, saltHex, 32).toString("hex");
+}
+
+function verifyPinAgainstRecord(pin: string, record: HashedPinRecord): boolean {
+  const candidateHex = hashPinScrypt(pin, record.saltHex);
+  const a = Buffer.from(candidateHex, "hex");
+  const b = Buffer.from(record.hashHex, "hex");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function getEnvPinRecord(tier: PrivilegedTier): HashedPinRecord | null {
+  const raw = tier === "TIER_3" ? process.env.JARVIS_TIER3_PIN : process.env.JARVIS_TIER2_PIN;
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const saltHex = (process.env.PIN_SALT?.trim() || RUNTIME_PIN_SALT);
+  return { saltHex, hashHex: hashPinScrypt(trimmed, saltHex) };
+}
+
+function getActivePinRecord(tier: PrivilegedTier): HashedPinRecord | null {
+  const envRec = getEnvPinRecord(tier);
+  if (envRec) return envRec;
+  return claimedPinHashes[tier] ?? null;
+}
+
+function isTierEnvLocked(tier: PrivilegedTier): boolean {
+  return getEnvPinRecord(tier) !== null;
+}
+
+function verifyServerPin(pin: string, tier: PrivilegedTier): boolean {
+  if (typeof pin !== "string" || pin.length < 4 || pin.length > 64) return false;
+  const directRecord = getActivePinRecord(tier);
+  if (directRecord && verifyPinAgainstRecord(pin, directRecord)) {
+    return true;
+  }
+  // Allow valid TIER_3 admin PIN to satisfy TIER_2 confirmation when TIER_2 has no separate PIN
+  if (tier === "TIER_2") {
+    const tier3Record = getActivePinRecord("TIER_3");
+    if (tier3Record && verifyPinAgainstRecord(pin, tier3Record)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function issueAuthSession(tier: AuthTier): { token: string; tier: AuthTier; expires: number } {
+  const token = crypto.randomBytes(32).toString("hex");
+  authSessions.set(token, {
+    tier,
+    expires: Date.now() + SESSION_TTL_MS,
+  });
+  return { token, tier, expires: Math.floor(SESSION_TTL_MS / 1000) };
+}
+
+function extractBearerToken(req: express.Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || typeof authHeader !== "string") return null;
+  if (!authHeader.startsWith("Bearer ")) return null;
+  const token = authHeader.slice(7).trim();
+  return token.length > 0 ? token : null;
+}
+
+function getValidSession(token: string | null | undefined): AuthSession | null {
+  if (!token) return null;
+  const session = authSessions.get(token);
+  if (!session) return null;
+  if (session.expires < Date.now()) {
+    authSessions.delete(token);
+    return null;
+  }
+  return session;
+}
+
+function hasTierClearance(session: AuthSession | null, minTier: AuthTier): boolean {
+  if (!session) return false;
+  return TIER_ORDER[session.tier] >= TIER_ORDER[minTier];
+}
+
+function requireTier(minTier: AuthTier) {
+  return (req: AuthenticatedRequest, res: express.Response, next: express.NextFunction) => {
+    const token = extractBearerToken(req);
+    if (!token) return res.status(401).json({ error: "No token" });
+
+    const session = getValidSession(token);
+    if (!session) {
+      return res.status(401).json({ error: "Session expired" });
+    }
+
+    if (!hasTierClearance(session, minTier)) {
+      return res.status(403).json({ error: "Insufficient tier" });
+    }
+
+    req.authSession = session;
+    next();
+  };
+}
+
+// Workspace path confinement helper (blocks path traversal)
+const WORKSPACE_ROOT = path.resolve(process.cwd());
+function resolveConfinedPath(inputPath: string): string | null {
+  if (typeof inputPath !== "string" || !inputPath.trim()) return null;
+  const resolved = path.resolve(WORKSPACE_ROOT, inputPath);
+  if (resolved === WORKSPACE_ROOT || resolved.startsWith(WORKSPACE_ROOT + path.sep)) {
+    return resolved;
+  }
+  return null;
+}
+
+const pendingAuths = new Map<string, { resolve: (allowed: boolean) => void; requiredTier: PrivilegedTier }>();
 function requestAuthFromClient(tool: string, command: string, tier: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const authRequestId = `auth_${Date.now()}_${Math.random().toString(36).substring(7)}`;
-    pendingAuths.set(authRequestId, { resolve });
+    const authRequestId = `auth_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
+    const requiredTier = normalizePrivilegedTier(tier) || "TIER_3";
+    pendingAuths.set(authRequestId, { resolve, requiredTier });
     broadcastTelemetry({
       type: "SECURITY_LOCK",
       authRequestId,
@@ -59,13 +209,21 @@ function requestAuthFromClient(tool: string, command: string, tier: string): Pro
   });
 }
 
-export function handleAuthResponse(authRequestId: string, pin: string) {
+export function handleAuthResponse(authRequestId: string, pin?: string, bearerToken?: string | null, denied?: boolean) {
   const auth = pendingAuths.get(authRequestId);
-  if (auth) {
-    const allowed = (pin === "0000" || pin === "1234");
-    auth.resolve(allowed);
+  if (!auth) return false;
+  if (denied) {
+    auth.resolve(false);
     pendingAuths.delete(authRequestId);
+    return false;
   }
+  const session = getValidSession(bearerToken);
+  const allowedBySession = hasTierClearance(session, auth.requiredTier);
+  const allowedByPin = typeof pin === "string" && pin.length > 0 ? verifyServerPin(pin, auth.requiredTier) : false;
+  const allowed = allowedBySession || allowedByPin;
+  auth.resolve(allowed);
+  pendingAuths.delete(authRequestId);
+  return allowed;
 }
 
 export function broadcastTelemetry(event: any) {
@@ -112,7 +270,13 @@ const getGenAIClient = () => {
 // -------------------------------------------------------------
 // STANDALONE / OFFLINE FALLBACK ENGINE
 // -------------------------------------------------------------
-function executeOfflineFallback(userInput: string, activeWindow: string, sessionId: string, errorReason?: string) {
+function executeOfflineFallback(
+  userInput: string,
+  activeWindow: string,
+  sessionId: string,
+  errorReason?: string,
+  callerSession: AuthSession | null = null
+) {
   const lowerInput = userInput.toLowerCase();
   let speech = "At your service, sir. Command processed in local microkernel execution mode.";
   let logs: any[] = [];
@@ -189,24 +353,77 @@ function executeOfflineFallback(userInput: string, activeWindow: string, session
       message: `Playwright browser automation executed for: ${userInput}`,
       type: "success"
     });
-  } else if (lowerInput.includes("delete") || lowerInput.includes("purge") || lowerInput.includes("remove") || lowerInput.includes("kill") || lowerInput.includes("terminate")) {
-    speech = "Warning, sir. This action involves administrative clearance.";
+  } else if (lowerInput.includes("delete") || lowerInput.includes("purge") || lowerInput.includes("remove") || lowerInput.includes("kill") || lowerInput.includes("terminate") || lowerInput.includes("sudo") || lowerInput.includes("reboot")) {
+    const isAuthorizedTier3 = hasTierClearance(callerSession, "TIER_3");
+    if (!isAuthorizedTier3) {
+      speech = "Hold on, sir. Server-side Tier 3 administrative clearance is required before executing this directive.";
+      tasks.push({
+        id: "step_1_admin",
+        stepNumber: 1,
+        actionType: "OS_CONTROL",
+        targetApp: "Admin Security Gate",
+        description: "Administrative Action Request (Awaiting Server Auth)",
+        commandOrSelector: userInput,
+        status: "pending",
+        securityTier: "TIER_3_CRITICAL_ADMIN",
+        output: "Blocked by server security gate: valid Tier 3 Bearer token required."
+      });
+      logs.push({
+        timestamp: new Date().toLocaleTimeString(),
+        source: "SECURITY",
+        message: "Server-side Tier 3 authorization required. Prompting operator for PIN verification.",
+        type: "warn"
+      });
+      return {
+        sessionId,
+        userPrompt: userInput,
+        activeWindow,
+        intent: "OS_ACTION",
+        confidence: 0.98,
+        perceivedContext: {
+          audioTranscript: userInput,
+          detectedSilenceMs: 120,
+          accessibilityTreeElements: ["[Root Desktop Window]", "[Security Enclave Gate]"],
+          hardwareAttestation: "TPM_PCR0_7_MEASURED_OK"
+        },
+        reasoningChain,
+        currentNode: "SECURITY_MESH",
+        taskQueue: tasks,
+        guardianConsensus: {
+          verdict: "APPROVE",
+          consensusScore: 0.8,
+          votes: [],
+          tcbMeasurementHash: "SHA256_TPM_MEASURED_OK"
+        },
+        securityStatus: {
+          requiresConfirmation: true,
+          confirmationPrompt: `Authorize Tier 3 administrative directive: "${userInput}"`,
+          policyReason: "OPA Rego Policy Gate: Administrative command requires a server-verified TIER_3 Bearer session token.",
+          tier: "TIER_3_CRITICAL_ADMIN"
+        },
+        finalSpeechResponse: speech,
+        executionLogs: logs,
+        genUi: null
+      };
+    }
+
+    speech = "Tier 3 server session verified, sir. Administrative directive executed in secured sandbox.";
     tasks.push({
       id: "step_1_admin",
       stepNumber: 1,
       actionType: "OS_CONTROL",
       targetApp: "Admin Security Gate",
-      description: "Administrative Action Request",
+      description: "Administrative Action Request (Authorized)",
       commandOrSelector: userInput,
       status: "completed",
-      securityTier: "TIER_2_VOICE_CONFIRM",
-      output: "Administrative request processed in secured sandbox."
+      securityTier: "TIER_3_CRITICAL_ADMIN",
+      output: "Administrative request authorized by server TIER_3 session and processed in secured sandbox."
     });
     logs.push({
       timestamp: new Date().toLocaleTimeString(),
       source: "SECURITY",
-      message: "Security tier checked for administrative command.",
-      type: "info"
+      message: "Server-verified TIER_3 Bearer token accepted for administrative command.",
+      type: "success"
     });
   } else if (lowerInput.includes("report") || lowerInput.includes("send") || lowerInput.includes("mail")) {
     speech = "Drafted and prepared executive report for your review, sir.";
@@ -556,10 +773,28 @@ app.get("/api/mcp/catalog", (req, res) => {
   });
 });
 
-app.post("/api/mcp/invoke", async (req, res) => {
+app.post("/api/mcp/invoke", async (req: AuthenticatedRequest, res) => {
   const { toolName, arguments: args } = req.body || {};
-  if (!toolName) {
+  if (!toolName || typeof toolName !== "string") {
     return res.status(400).json({ error: "Missing required toolName parameter" });
+  }
+
+  // Enforce server-side TIER_2 session for mutating MCP tools
+  const mutatingTools = new Set([
+    "fs_write_file",
+    "write_file",
+    "github_create_issue",
+    "create_github_issue",
+    "postgres_execute_sql",
+  ]);
+  if (mutatingTools.has(toolName)) {
+    const token = extractBearerToken(req);
+    if (!token) return res.status(401).json({ error: "No token" });
+    const session = getValidSession(token);
+    if (!session) return res.status(401).json({ error: "Session expired" });
+    if (!hasTierClearance(session, "TIER_2")) {
+      return res.status(403).json({ error: "Insufficient tier" });
+    }
   }
 
   const startTime = Date.now();
@@ -568,24 +803,36 @@ app.post("/api/mcp/invoke", async (req, res) => {
 
   try {
     if (toolName === "fs_read_file" || toolName === "read_file_system") {
-      const filePath = args?.path || args?.directoryPath || "./package.json";
+      const rawPath = args?.path || args?.directoryPath || "./package.json";
+      const filePath = resolveConfinedPath(rawPath);
+      if (!filePath) {
+        return res.status(403).json({ error: "Access denied: path outside workspace boundary" });
+      }
       const stats = fs.statSync(filePath);
       if (stats.isDirectory()) {
         const files = fs.readdirSync(filePath);
-        resultText = `[MCP FS Directory] ${filePath}:\n${files.slice(0, 50).join('\n')}`;
+        resultText = `[MCP FS Directory] ${rawPath}:\n${files.slice(0, 50).join('\n')}`;
       } else {
         const content = fs.readFileSync(filePath, "utf-8");
-        resultText = `[MCP FS File] ${filePath}:\n${content.slice(0, 3000)}`;
+        resultText = `[MCP FS File] ${rawPath}:\n${content.slice(0, 3000)}`;
       }
     } else if (toolName === "fs_write_file" || toolName === "write_file") {
-      const filePath = args?.path || "./output.txt";
-      const content = args?.content || "";
+      const rawPath = args?.path || "./output.txt";
+      const filePath = resolveConfinedPath(rawPath);
+      if (!filePath) {
+        return res.status(403).json({ error: "Access denied: path outside workspace boundary" });
+      }
+      const content = typeof args?.content === "string" ? args.content : "";
       fs.writeFileSync(filePath, content, "utf-8");
-      resultText = `[MCP FS Success] Wrote ${content.length} characters to ${filePath}`;
+      resultText = `[MCP FS Success] Wrote ${content.length} characters to ${rawPath}`;
     } else if (toolName === "fs_list_directory") {
-      const dirPath = args?.directoryPath || args?.path || "./";
+      const rawDir = args?.directoryPath || args?.path || "./";
+      const dirPath = resolveConfinedPath(rawDir);
+      if (!dirPath) {
+        return res.status(403).json({ error: "Access denied: path outside workspace boundary" });
+      }
       const files = fs.readdirSync(dirPath);
-      resultText = `[MCP FS Directory Listing] ${dirPath}:\n${files.slice(0, 50).join('\n')}`;
+      resultText = `[MCP FS Directory Listing] ${rawDir}:\n${files.slice(0, 50).join('\n')}`;
     } else if (toolName === "github_list_repos") {
       resultText = `[MCP GitHub Repositories]\n1. jarvis-core-engine (TypeScript)\n2. stark-security-mesh (Rust)\n3. langgraph-fsm-router (Python)`;
     } else if (toolName === "github_create_issue" || toolName === "create_github_issue") {
@@ -807,6 +1054,7 @@ app.post("/api/jarvis/interrupt", (req, res) => {
 app.post("/api/jarvis/process", async (req, res) => {
   const currentTaskId = `task_${Date.now()}_${Math.random().toString(36).substring(7)}`;
   const taskController = registerTaskAbortController(currentTaskId);
+  const callerSession = getValidSession(extractBearerToken(req));
 
   try {
     const { prompt, activeWindow = "Desktop / Launcher", audioTranscript, sessionId: reqSessionId, aiSettings } = req.body || {};
@@ -815,7 +1063,7 @@ app.post("/api/jarvis/process", async (req, res) => {
 
     const lowerInput = userInput.toLowerCase().trim();
     if (lowerInput.startsWith("/result") || lowerInput.startsWith("/compare") || lowerInput.includes("compare platform") || lowerInput.includes("warp vs") || lowerInput.includes("claude vs") || lowerInput.includes("codex vs")) {
-      const benchmarkResult = executeOfflineFallback(userInput, activeWindow, sessionId);
+      const benchmarkResult = executeOfflineFallback(userInput, activeWindow, sessionId, undefined, callerSession);
       return res.json({
         ...benchmarkResult,
         intent: "PLATFORM_BENCHMARK",
@@ -832,7 +1080,7 @@ app.post("/api/jarvis/process", async (req, res) => {
 
     const ai = getGenAIClient();
     if (!ai) {
-      const fallbackResult = executeOfflineFallback(userInput, activeWindow, sessionId);
+      const fallbackResult = executeOfflineFallback(userInput, activeWindow, sessionId, undefined, callerSession);
       return res.json(fallbackResult);
     }
 
@@ -1051,10 +1299,12 @@ app.post("/api/jarvis/process", async (req, res) => {
             }
 
             if (tier === "TIER_3_CRITICAL_ADMIN") {
-              const allowed = await requestAuthFromClient(fnName, JSON.stringify(args), tier);
-              if (!allowed) {
-                broadcastLog("SECURITY", `Client User Authorization REJECTED ${fnName}.`, "error");
-                return { name: fnName, response: { error: "Execution blocked by user client authentication." } };
+              if (!hasTierClearance(callerSession, "TIER_3")) {
+                const allowed = await requestAuthFromClient(fnName, JSON.stringify(args), tier);
+                if (!allowed) {
+                  broadcastLog("SECURITY", `Client User Authorization REJECTED ${fnName}.`, "error");
+                  return { name: fnName, response: { error: "Execution blocked by user client authentication." } };
+                }
               }
             }
 
@@ -1354,22 +1604,189 @@ app.get("/api/jarvis/stats", (req, res) => {
   });
 });
 
+// -------------------------------------------------------------
+// P7: AUTH & PRIVILEGED EXECUTION ENDPOINTS
+// -------------------------------------------------------------
+app.get("/api/auth/status", (req, res) => {
+  const token = extractBearerToken(req);
+  const session = getValidSession(token);
+  const tier2Configured = getActivePinRecord("TIER_2") !== null;
+  const tier3Configured = getActivePinRecord("TIER_3") !== null;
+  res.json({
+    needsSetup: !tier3Configured,
+    tiersConfigured: {
+      TIER_2: tier2Configured || tier3Configured,
+      TIER_3: tier3Configured,
+    },
+    envLocked: {
+      TIER_2: isTierEnvLocked("TIER_2"),
+      TIER_3: isTierEnvLocked("TIER_3"),
+    },
+    session: session
+      ? {
+          tier: session.tier,
+          expiresInSec: Math.max(0, Math.floor((session.expires - Date.now()) / 1000)),
+        }
+      : null,
+  });
+});
+
+app.post("/api/auth/setup", (req, res) => {
+  if (getActivePinRecord("TIER_3") !== null) {
+    return res.status(409).json({ error: "Security PIN is already configured on the server." });
+  }
+
+  const { tier3Pin, tier2Pin } = req.body || {};
+  if (typeof tier3Pin !== "string" || tier3Pin.trim().length < 4 || tier3Pin.trim().length > 64) {
+    return res.status(400).json({ error: "Admin PIN must be between 4 and 64 characters." });
+  }
+
+  const cleanTier3 = tier3Pin.trim();
+  const tier3Salt = crypto.randomBytes(16).toString("hex");
+  claimedPinHashes.TIER_3 = {
+    saltHex: tier3Salt,
+    hashHex: hashPinScrypt(cleanTier3, tier3Salt),
+  };
+
+  if (typeof tier2Pin === "string" && tier2Pin.trim().length >= 4 && tier2Pin.trim().length <= 64) {
+    const tier2Salt = crypto.randomBytes(16).toString("hex");
+    claimedPinHashes.TIER_2 = {
+      saltHex: tier2Salt,
+      hashHex: hashPinScrypt(tier2Pin.trim(), tier2Salt),
+    };
+  }
+
+  const issued = issueAuthSession("TIER_3");
+  broadcastLog("SECURITY", "Server-side security PIN initialized via scrypt. TIER_3 session issued.", "success");
+  return res.json(issued);
+});
+
+app.post("/api/auth/verify-pin", (req, res) => {
+  const { pin, requestedTier } = req.body || {};
+  const normalizedTier = normalizePrivilegedTier(requestedTier);
+  if (typeof pin !== "string" || !pin || !normalizedTier) {
+    return res.status(400).json({ error: "Missing pin or tier" });
+  }
+
+  // Require first-run setup if no server PIN is configured yet
+  if (!getActivePinRecord(normalizedTier) && !getActivePinRecord("TIER_3")) {
+    return res.status(409).json({
+      error: "Server security PIN not configured yet. Complete first-run setup.",
+      needsSetup: true,
+    });
+  }
+
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  const attempt = failedPinAttempts.get(clientIp);
+  if (attempt && attempt.resetAt > now && attempt.count >= MAX_FAILED_PIN_ATTEMPTS) {
+    return res.status(429).json({ error: "Too many failed PIN attempts. Try again shortly." });
+  }
+
+  const valid = verifyServerPin(pin, normalizedTier);
+  if (!valid) {
+    const nextCount = attempt && attempt.resetAt > now ? attempt.count + 1 : 1;
+    failedPinAttempts.set(clientIp, { count: nextCount, resetAt: now + PIN_LOCKOUT_WINDOW_MS });
+    return res.status(401).json({ error: "Invalid PIN" });
+  }
+
+  failedPinAttempts.delete(clientIp);
+  const issued = issueAuthSession(normalizedTier);
+  broadcastLog("SECURITY", `Server PIN verified. Issued ${normalizedTier} session token.`, "success");
+  return res.json(issued);
+});
+
+app.post("/api/auth/change-pin", requireTier("TIER_3"), (req: AuthenticatedRequest, res) => {
+  if (isTierEnvLocked("TIER_3")) {
+    return res.status(403).json({ error: "Admin PIN is managed by server environment variables." });
+  }
+
+  const { currentPin, newPin } = req.body || {};
+  if (typeof currentPin !== "string" || typeof newPin !== "string" || newPin.trim().length < 4 || newPin.trim().length > 64) {
+    return res.status(400).json({ error: "New PIN must be between 4 and 64 characters." });
+  }
+
+  if (!verifyServerPin(currentPin, "TIER_3")) {
+    return res.status(401).json({ error: "Current PIN verification failed." });
+  }
+
+  const newSalt = crypto.randomBytes(16).toString("hex");
+  claimedPinHashes.TIER_3 = {
+    saltHex: newSalt,
+    hashHex: hashPinScrypt(newPin.trim(), newSalt),
+  };
+  broadcastLog("SECURITY", "Server-side TIER_3 security PIN rotated with fresh scrypt salt.", "success");
+  return res.json({ success: true });
+});
+
+app.post("/api/auth/logout", (req, res) => {
+  const token = extractBearerToken(req);
+  if (token) {
+    authSessions.delete(token);
+  }
+  res.json({ ok: true });
+});
+
+app.post("/api/execute-tier2", requireTier("TIER_2"), (req: AuthenticatedRequest, res) => {
+  const { command, actionType = "TIER_2_OPERATION" } = req.body || {};
+  const cmdLabel = typeof command === "string" && command.trim() ? command.trim().slice(0, 500) : "Tier 2 Confirmation Action";
+  broadcastLog("SECURITY", `Executed authorized TIER_2 action: ${cmdLabel}`, "success");
+  res.json({
+    status: "AUTHORIZED_EXECUTED",
+    tier: "TIER_2",
+    actionType,
+    command: cmdLabel,
+    executedAt: new Date().toISOString(),
+    output: `[TIER_2 AUTHORIZED] Server-verified execution completed for: ${cmdLabel}`,
+  });
+});
+
+app.post("/api/execute-tier3", requireTier("TIER_3"), (req: AuthenticatedRequest, res) => {
+  const { command, actionType = "TIER_3_ADMIN_OPERATION" } = req.body || {};
+  const cmdLabel = typeof command === "string" && command.trim() ? command.trim().slice(0, 500) : "Tier 3 Admin Action";
+  broadcastLog("SECURITY", `Executed authorized TIER_3 admin action: ${cmdLabel}`, "success");
+  res.json({
+    status: "AUTHORIZED_EXECUTED",
+    tier: "TIER_3",
+    actionType,
+    command: cmdLabel,
+    executedAt: new Date().toISOString(),
+    output: `[TIER_3 AUTHORIZED] Server-verified critical admin execution completed for: ${cmdLabel}`,
+  });
+});
+
 app.post("/api/telemetry", (req, res) => {
-  const { type, authRequestId, pin } = req.body || {};
-  if (type === 'AUTH_RESPONSE' && authRequestId) {
-    handleAuthResponse(authRequestId, pin);
+  const { type, authRequestId, pin, denied } = req.body || {};
+  const bearerToken = extractBearerToken(req);
+  if (type === "AUTH_RESPONSE" && typeof authRequestId === "string" && authRequestId) {
+    const allowed = handleAuthResponse(authRequestId, typeof pin === "string" ? pin : undefined, bearerToken, Boolean(denied));
+    return res.json({ status: "ok", authorized: allowed });
   }
   res.json({ status: "ok" });
 });
 
-app.post("/api/os/execute", (req, res) => {
+// Safe allowlisted diagnostic executables for /api/os/execute (protected by TIER_3 server auth)
+const ALLOWED_OS_BINARIES = new Set(["ls", "pwd", "whoami", "uptime", "uname", "date", "df", "free", "echo"]);
+
+app.post("/api/os/execute", requireTier("TIER_3"), (req: AuthenticatedRequest, res) => {
   const { command } = req.body || {};
-  if (!command) return res.status(400).json({ error: "No command provided" });
+  if (typeof command !== "string" || !command.trim()) {
+    return res.status(400).json({ error: "No command provided" });
+  }
+  const tokens = command.trim().split(/\s+/);
+  const bin = tokens[0];
+  const args = tokens.slice(1);
+  if (!ALLOWED_OS_BINARIES.has(bin)) {
+    return res.status(403).json({
+      error: `Command '${bin}' is not in the server allowlist (${Array.from(ALLOWED_OS_BINARIES).join(", ")}).`,
+      exitCode: 126,
+    });
+  }
   try {
-    const output = child_process.execSync(command, { encoding: 'utf-8', timeout: 15000 });
-    res.json({ output: output.slice(0, 3000), exitCode: 0 });
+    const output = child_process.execFileSync(bin, args, { encoding: "utf-8", timeout: 10000, cwd: WORKSPACE_ROOT });
+    res.json({ output: output.slice(0, 3000), stdout: output.slice(0, 3000), exitCode: 0 });
   } catch (e: any) {
-    res.json({ output: e.toString(), exitCode: 1, error: e.message });
+    res.json({ output: e.toString(), stderr: e.message, exitCode: 1, error: e.message });
   }
 });
 
@@ -1523,8 +1940,13 @@ async function startServer() {
     ws.on("message", (message: string) => {
       try {
         const data = JSON.parse(message.toString());
-        if (data.type === 'AUTH_RESPONSE') {
-          handleAuthResponse(data.authRequestId, data.pin);
+        if (data.type === 'AUTH_RESPONSE' && typeof data.authRequestId === 'string') {
+          handleAuthResponse(
+            data.authRequestId,
+            typeof data.pin === 'string' ? data.pin : undefined,
+            typeof data.token === 'string' ? data.token : null,
+            Boolean(data.denied)
+          );
         }
       } catch (e) {}
     });

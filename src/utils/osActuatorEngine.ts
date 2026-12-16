@@ -8,6 +8,7 @@
  */
 
 import { OsActuatorTelemetry } from '../types';
+import { getAuthHeaders } from './securityPinManager';
 
 export type ActuatorExecutionTarget = 'CLOUD_CONTAINER' | 'NATIVE_LOCAL_DESKTOP';
 
@@ -208,7 +209,7 @@ class OsActuatorEngine {
     try {
       const res = await fetch('/api/os/execute', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ command })
       });
 

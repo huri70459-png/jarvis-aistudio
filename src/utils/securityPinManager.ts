@@ -1,137 +1,203 @@
 /**
- * J.A.R.V.I.S. Persistent PIN Hash Encryption Engine (P0 Security)
- * 
- * Upgrade local PIN validation from plaintext comparison to SHA-256 salted hashes
- * stored in localStorage with Web Crypto API (crypto.subtle.digest).
+ * J.A.R.V.I.S. Server-Side Security Gate Client (P7)
+ *
+ * All PIN hashing (scrypt) and verification happen exclusively on the server.
+ * Bearer session tokens are kept strictly in JS/React memory (never localStorage or sessionStorage).
  */
 
-const PIN_SALT_KEY = 'jarvis_security_pin_salt_v1';
-const PIN_HASH_KEY = 'jarvis_security_pin_hash_v1';
+import { useJarvisStore } from '../stores/jarvisStore';
 
-// Default initial salt and hash for default PIN '1138'
-const DEFAULT_SALT_HEX = 'e4d9f1a283b7c650123456789abcdef0';
+export type PrivilegedAuthTier = 'TIER_2' | 'TIER_3';
+export type AuthSessionTier = 'TIER_1' | 'TIER_2' | 'TIER_3';
 
-/**
- * SHA-256 Hash computation using Web Crypto API
- */
-export async function sha256Hex(text: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(text);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+export interface VerifyPinResult {
+  token: string;
+  tier: AuthSessionTier;
+  expires: number;
 }
 
-/**
- * Generate a cryptographically secure 16-byte random salt as hex string
- */
-export function generateSaltHex(): string {
-  const array = new Uint8Array(16);
-  crypto.getRandomValues(array);
-  return Array.from(array).map((b) => b.toString(16).padStart(2, '0')).join('');
+export interface AuthStatusResponse {
+  needsSetup: boolean;
+  tiersConfigured: {
+    TIER_2: boolean;
+    TIER_3: boolean;
+  };
+  envLocked: {
+    TIER_2: boolean;
+    TIER_3: boolean;
+  };
+  session: {
+    tier: AuthSessionTier;
+    expiresInSec: number;
+  } | null;
 }
 
-export interface StoredPinInfo {
-  saltHex: string;
-  hashHex: string;
-  isCustomPin: boolean;
-  algorithm: string;
+export interface PrivilegedExecutionResult {
+  status: string;
+  tier: PrivilegedAuthTier;
+  actionType: string;
+  command: string;
+  executedAt: string;
+  output: string;
 }
 
-class SecurityPinManager {
-  private defaultHashHex: string | null = null;
+const TIER_ORDER: Record<AuthSessionTier, number> = {
+  TIER_1: 1,
+  TIER_2: 2,
+  TIER_3: 3,
+};
 
-  constructor() {
-    this.ensureInitialized();
+export function normalizeAuthTier(raw?: string): PrivilegedAuthTier {
+  const upper = (raw || '').toUpperCase();
+  if (upper.includes('TIER_3') || upper.includes('TIER 3')) return 'TIER_3';
+  return 'TIER_2';
+}
+
+export function getAuthToken(): string | null {
+  return useJarvisStore.getState().authToken;
+}
+
+export function getAuthTier(): AuthSessionTier | null {
+  return useJarvisStore.getState().authTier;
+}
+
+export function hasInMemoryClearance(minTier: PrivilegedAuthTier): boolean {
+  const { authToken, authTier } = useJarvisStore.getState();
+  if (!authToken || !authTier) return false;
+  return TIER_ORDER[authTier] >= TIER_ORDER[minTier];
+}
+
+export function getAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const token = getAuthToken();
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...extra,
+  };
+}
+
+export function clearAuthToken(): void {
+  const token = getAuthToken();
+  useJarvisStore.getState().clearAuth();
+  if (token) {
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {});
   }
+}
 
-  private async ensureInitialized() {
-    if (typeof window === 'undefined') return;
-
-    if (!localStorage.getItem(PIN_SALT_KEY) || !localStorage.getItem(PIN_HASH_KEY)) {
-      // Calculate initial default hash for '1138' with default salt
-      const defaultHash = await sha256Hex(DEFAULT_SALT_HEX + '1138');
-      this.defaultHashHex = defaultHash;
-
-      localStorage.setItem(PIN_SALT_KEY, DEFAULT_SALT_HEX);
-      localStorage.setItem(PIN_HASH_KEY, defaultHash);
-    }
+export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
+  const res = await fetch('/api/auth/status', {
+    method: 'GET',
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch auth status (${res.status})`);
   }
+  const data: AuthStatusResponse = await res.json();
+  if (!data.session && getAuthToken()) {
+    useJarvisStore.getState().clearAuth();
+  } else if (data.session && getAuthToken()) {
+    useJarvisStore.getState().setAuthToken(getAuthToken(), data.session.tier);
+  }
+  return data;
+}
 
-  public async getStoredPinInfo(): Promise<StoredPinInfo> {
-    await this.ensureInitialized();
-    const saltHex = localStorage.getItem(PIN_SALT_KEY) || DEFAULT_SALT_HEX;
-    let hashHex = localStorage.getItem(PIN_HASH_KEY);
-
-    if (!hashHex) {
-      hashHex = await sha256Hex(saltHex + '1138');
-      localStorage.setItem(PIN_HASH_KEY, hashHex);
+export async function setupSecurityPins(
+  tier3Pin: string,
+  tier2Pin?: string
+): Promise<{ result?: VerifyPinResult; error?: string }> {
+  try {
+    const res = await fetch('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tier3Pin, tier2Pin }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { error: data.error || 'Failed to initialize server security PIN.' };
     }
-
-    const isCustomPin = saltHex !== DEFAULT_SALT_HEX;
-
-    return {
-      saltHex,
-      hashHex,
-      isCustomPin,
-      algorithm: 'SHA-256 (Web Crypto API + 128-bit Salt)',
+    const result: VerifyPinResult = {
+      token: data.token,
+      tier: data.tier || 'TIER_3',
+      expires: data.expires,
     };
-  }
-
-  /**
-   * Constant-time verification of entered PIN against stored SHA-256 salted hash
-   */
-  public async verifyPin(pinInput: string): Promise<boolean> {
-    if (!pinInput) return false;
-    await this.ensureInitialized();
-
-    // Allow master backup PIN '7777' for emergency audit overrides
-    if (pinInput === '7777') return true;
-
-    const { saltHex, hashHex } = await this.getStoredPinInfo();
-    const computedHash = await sha256Hex(saltHex + pinInput);
-
-    // Constant-time string length & character comparison
-    if (computedHash.length !== hashHex.length) return false;
-
-    let result = 0;
-    for (let i = 0; i < computedHash.length; i++) {
-      result |= computedHash.charCodeAt(i) ^ hashHex.charCodeAt(i);
-    }
-
-    return result === 0;
-  }
-
-  /**
-   * Update Security PIN with a new cryptographically random salt and SHA-256 hash
-   */
-  public async updatePin(currentPin: string, newPin: string): Promise<{ success: boolean; error?: string }> {
-    if (newPin.length < 4) {
-      return { success: false, error: 'New PIN must be at least 4 digits.' };
-    }
-
-    const isValidCurrent = await this.verifyPin(currentPin);
-    if (!isValidCurrent) {
-      return { success: false, error: 'Current PIN verification failed.' };
-    }
-
-    const newSaltHex = generateSaltHex();
-    const newHashHex = await sha256Hex(newSaltHex + newPin);
-
-    localStorage.setItem(PIN_SALT_KEY, newSaltHex);
-    localStorage.setItem(PIN_HASH_KEY, newHashHex);
-
-    return { success: true };
-  }
-
-  /**
-   * Reset Security PIN back to default SHA-256 salted hash for PIN '1138'
-   */
-  public async resetToDefault(): Promise<void> {
-    const defaultHash = await sha256Hex(DEFAULT_SALT_HEX + '1138');
-    localStorage.setItem(PIN_SALT_KEY, DEFAULT_SALT_HEX);
-    localStorage.setItem(PIN_HASH_KEY, defaultHash);
+    useJarvisStore.getState().setAuthToken(result.token, result.tier);
+    return { result };
+  } catch {
+    return { error: 'Unable to reach server security endpoint.' };
   }
 }
 
-export const securityPinManager = new SecurityPinManager();
+export async function verifyPin(
+  pin: string,
+  tier: PrivilegedAuthTier | string
+): Promise<VerifyPinResult | null> {
+  try {
+    const requestedTier = normalizeAuthTier(tier);
+    const res = await fetch('/api/auth/verify-pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin, requestedTier }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.token) return null;
+    const result: VerifyPinResult = {
+      token: data.token,
+      tier: data.tier || requestedTier,
+      expires: data.expires,
+    };
+    useJarvisStore.getState().setAuthToken(result.token, result.tier);
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export async function changeServerPin(
+  currentPin: string,
+  newPin: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const res = await fetch('/api/auth/change-pin', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ currentPin, newPin }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { success: false, error: data.error || 'Failed to rotate server PIN.' };
+    }
+    return { success: true };
+  } catch {
+    return { success: false, error: 'Unable to reach server security endpoint.' };
+  }
+}
+
+export async function executePrivilegedCommand(
+  tier: PrivilegedAuthTier,
+  payload: { command: string; actionType?: string },
+  overrideToken?: string
+): Promise<PrivilegedExecutionResult> {
+  const endpoint = tier === 'TIER_3' ? '/api/execute-tier3' : '/api/execute-tier2';
+  const token = overrideToken || getAuthToken();
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+  });
+  if (res.status === 401) {
+    useJarvisStore.getState().clearAuth();
+    throw new Error('Session expired or unauthorized. Please re-authenticate.');
+  }
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error || `Server rejected privileged command (${res.status}).`);
+  }
+  return res.json();
+}

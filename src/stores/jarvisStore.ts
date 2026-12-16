@@ -78,9 +78,13 @@ interface JarvisStoreState {
   addExecutionLog: (log: any) => void;
   clearExecutionLogs: () => void;
 
-  // --- Pending Auth ---
+  // --- Pending Auth & In-Memory Server Session Token (never persisted to storage) ---
   pendingSecurityAuth: any | null;
   setPendingSecurityAuth: (auth: any | null) => void;
+  authToken: string | null;
+  authTier: 'TIER_1' | 'TIER_2' | 'TIER_3' | null;
+  setAuthToken: (token: string | null, tier?: 'TIER_1' | 'TIER_2' | 'TIER_3' | null) => void;
+  clearAuth: () => void;
 
   // --- Agent Tasks (no fake seeds) ---
   activeTasks: AgentTaskRecord[];
@@ -185,9 +189,17 @@ export const useJarvisStore = create<JarvisStoreState>()(
           })),
         clearExecutionLogs: () => set({ executionLogs: [] }),
 
-        // --- Pending Auth ---
+        // --- Pending Auth & In-Memory Server Session Token ---
         pendingSecurityAuth: null,
         setPendingSecurityAuth: (auth) => set({ pendingSecurityAuth: auth }),
+        authToken: null,
+        authTier: null,
+        setAuthToken: (token, tier = null) =>
+          set((s) => ({
+            authToken: token,
+            authTier: token ? (tier ?? s.authTier) : null,
+          })),
+        clearAuth: () => set({ authToken: null, authTier: null }),
 
         // --- Agent Tasks (no fake seeds) ---
         activeTasks: [],
