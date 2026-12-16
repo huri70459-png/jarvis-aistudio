@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { useJarvisStore } from './stores/jarvisStore';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PhaseTransition } from './components/PhaseTransition';
@@ -22,6 +22,24 @@ function BootFallback() {
 export default function App() {
   const phase = useJarvisStore((s) => s.phase);
   const setPhase = useJarvisStore((s) => s.setPhase);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    try {
+      const saved = localStorage.getItem('jarvis-theme');
+      if (saved) {
+        const { state } = JSON.parse(saved);
+        if (state?.tone?.primaryColor) {
+          document.documentElement.style.setProperty('--jarvis-primary', state.tone.primaryColor);
+          if (state.tone.glowColor) {
+            document.documentElement.style.setProperty('--jarvis-glow', state.tone.glowColor);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed persisted theme state
+    }
+  }, []);
 
   return (
     <ErrorBoundary label="root">
