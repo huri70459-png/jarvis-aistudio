@@ -1,6 +1,12 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,400..700;1,400..700&display=swap');
 @import "tailwindcss";
 
+@theme {
+  --color-jarvis-bg: #050505;
+  --color-jarvis-primary: var(--jarvis-primary);
+  --color-jarvis-glow: var(--jarvis-glow);
+}
+
 @layer base {
   :root {
     --theme-transition-duration: 450ms;
@@ -13,6 +19,10 @@
     --bg-infused: #090d16;
     --panel-bg-infused: rgba(17, 24, 39, 0.78);
     --panel-bg-solid: #111827;
+
+    /* Dynamic Tone Calibration CSS Variables */
+    --jarvis-primary: #00F0FF;
+    --jarvis-glow: rgba(0, 240, 255, 0.4);
   }
 
   html[data-theme-palette="cyan"], body[data-theme-palette="cyan"] {
@@ -323,6 +333,15 @@ dialog,
 .hud-scroll::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.25);
   border-radius: 9999px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 

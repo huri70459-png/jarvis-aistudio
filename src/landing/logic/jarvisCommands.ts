@@ -2,7 +2,7 @@ export type ArmorPaletteId = 'crimson' | 'gold' | 'stealth';
 export type ParticleMode = 'float' | 'orbit' | 'repel';
 export type CameraPresetId = 'full' | 'reactor' | 'head' | 'left' | 'right';
 export type HotspotId = 'reactor' | 'left-palm' | 'right-palm' | 'helmet';
-export type ViewMode = 'hero' | '3d';
+export type ViewMode = 'core' | 'hero' | '3d';
 export type WeaponBurstKind =
   | 'none'
   | 'repulsor-left'
@@ -131,7 +131,7 @@ export const INITIAL_SUIT_STATE: SuitState = {
   shaderTone: DEFAULT_SHADER_TONE,
   particles: 'float',
   cameraPreset: 'full',
-  viewMode: 'hero',
+  viewMode: 'core',
   audioEnabled: true,
   selectedHotspot: null,
   activeBurst: 'none',
@@ -219,7 +219,7 @@ export interface CommandExecutionResult {
 }
 
 export const COMMAND_HELP_TEXT =
-  'charge · fire · unibeam · eyes on|off · palette crimson|gold|stealth · contrast 0.5-1.45 · hue -180..180 · diagnostics on|off · mode hero|3d';
+  'charge · fire · unibeam · eyes on|off · palette crimson|gold|stealth · mode core|hero|3d · launch';
 
 export function executeJarvisCommand(
   rawInput: string,
@@ -414,19 +414,21 @@ export function executeJarvisCommand(
     };
   }
 
-  if (cmd === 'mode' || cmd === 'viewmode' || cmd === '3d' || cmd === 'hero') {
-    const modeArg = cmd === '3d' || cmd === 'hero' ? cmd : arg;
+  if (cmd === 'mode' || cmd === 'viewmode' || cmd === '3d' || cmd === 'hero' || cmd === 'core') {
+    const modeArg = cmd === '3d' || cmd === 'hero' || cmd === 'core' ? cmd : arg;
     const resolved: ViewMode | undefined =
-      modeArg === '3d' || modeArg === 'chassis'
-        ? '3d'
-        : modeArg === 'hero' || modeArg === 'shader'
-          ? 'hero'
-          : undefined;
+      modeArg === 'core' || modeArg === 'hologram' || modeArg === 'brain'
+        ? 'core'
+        : modeArg === '3d' || modeArg === 'chassis'
+          ? '3d'
+          : modeArg === 'hero' || modeArg === 'shader'
+            ? 'hero'
+            : undefined;
 
     if (!resolved) {
       return {
         nextState: currentState,
-        output: 'Usage: mode hero | 3d',
+        output: 'Usage: mode core | hero | 3d',
         bannerText: 'INVALID MODE',
         ok: false,
         soundCue: 'error',
@@ -439,10 +441,17 @@ export function executeJarvisCommand(
         viewMode: resolved,
       },
       output:
-        resolved === '3d'
-          ? '3D Mark III Chassis viewport active. Drag to orbit or trigger Explode.'
-          : 'Hero Shader stage active. Move pointer to tilt and scroll to zoom.',
-      bannerText: resolved === '3d' ? '3D CHASSIS ACTIVE' : 'HERO SHADER ACTIVE',
+        resolved === 'core'
+          ? 'Holographic 3D Neural Core active. Move pointer for parallax glow.'
+          : resolved === '3d'
+            ? '3D Mark III Chassis viewport active. Drag to orbit or trigger Explode.'
+            : 'Hero Shader stage active. Move pointer to tilt and scroll to zoom.',
+      bannerText:
+        resolved === 'core'
+          ? 'NEURAL CORE ACTIVE'
+          : resolved === '3d'
+            ? '3D CHASSIS ACTIVE'
+            : 'HERO SHADER ACTIVE',
       ok: true,
       soundCue: 'toggle',
     };

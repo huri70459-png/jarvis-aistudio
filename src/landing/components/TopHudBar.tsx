@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowRight,
+  AudioLines,
   Box,
   Eye,
   EyeOff,
   Layers,
   Mic,
   MicOff,
+  Orbit,
   SlidersHorizontal,
   Volume2,
   VolumeX,
@@ -20,12 +22,14 @@ interface TopHudBarProps {
   suitState: SuitState;
   bannerText: string;
   voiceListening: boolean;
+  continuousListening?: boolean;
   hudHidden: boolean;
   onToggleViewMode: (mode: ViewMode) => void;
   onToggleDiagnostics: () => void;
   onToggleShadeTuner: () => void;
   onToggleAudio: () => void;
   onToggleVoice: () => void;
+  onToggleContinuousVoice?: () => void;
   onToggleHudHidden: () => void;
   onOpenReference: () => void;
   onEnterCommandCore: () => void;
@@ -44,12 +48,14 @@ export function TopHudBar({
   suitState,
   bannerText,
   voiceListening,
+  continuousListening = false,
   hudHidden,
   onToggleViewMode,
   onToggleDiagnostics,
   onToggleShadeTuner,
   onToggleAudio,
   onToggleVoice,
+  onToggleContinuousVoice,
   onToggleHudHidden,
   onOpenReference,
   onEnterCommandCore,
@@ -91,6 +97,20 @@ export function TopHudBar({
 
       {/* Zone 3: Live Clock + Minimal Mode / Diagnostics / Audio Controls */}
       <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => onToggleViewMode('core')}
+          aria-label="Switch to Holographic 3D Core"
+          className="hud-row flex h-7 items-center gap-1.5 px-2.5 text-[11px] font-semibold tracking-wider text-slate-200 uppercase transition-colors hover:text-white whitespace-nowrap shrink-0"
+        >
+          <Orbit
+            className="h-3.5 w-3.5"
+            style={{ color: palette.uiAccent }}
+            aria-hidden="true"
+          />
+          <span>Core</span>
+        </button>
+
         <button
           type="button"
           onClick={() =>
@@ -163,12 +183,41 @@ export function TopHudBar({
           <Layers className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
 
+        {onToggleContinuousVoice && (
+          <button
+            type="button"
+            onClick={onToggleContinuousVoice}
+            aria-pressed={continuousListening}
+            aria-label={
+              continuousListening
+                ? 'Stop Continuous Voice Listening'
+                : 'Start Continuous Voice Listening'
+            }
+            title="Continuous Voice Listening (V)"
+            style={
+              continuousListening
+                ? {
+                    borderColor: palette.uiAccent,
+                    color: palette.uiAccent,
+                    backgroundColor: `${palette.uiAccent}18`,
+                  }
+                : undefined
+            }
+            className="hud-row flex h-7 items-center gap-1.5 px-2.5 text-[11px] font-semibold tracking-wider text-slate-200 uppercase transition-colors hover:text-white whitespace-nowrap shrink-0"
+          >
+            <AudioLines className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden lg:inline">
+              {continuousListening ? 'Live' : 'Continuous'}
+            </span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onToggleVoice}
           aria-pressed={voiceListening}
           aria-label={voiceListening ? 'Stop Voice Input' : 'Start Voice Command'}
-          title="Voice Commands"
+          title="Single Voice Command"
           style={
             voiceListening
               ? { borderColor: palette.uiAccent, color: palette.uiAccent }
